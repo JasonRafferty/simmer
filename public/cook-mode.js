@@ -33,7 +33,7 @@ export function setupCookMode({esc,toast}){
   $('#cook-prev').disabled=index===0;$('#cook-next').textContent=index===steps.length-1?'Finish ✓':'Next →';
  }
  function renderIngredients(){
-  $('#cook-portion-count').textContent=unknownServings?`${portions}× original recipe`:`${portions} portion${portions===1?'':'s'}`;$('#cook-portion-less').disabled=portions===1;$('#cook-portion-more').disabled=portions===100;$('#cook-scale-note').hidden=portions===baseServings;
+  $('#cook-portion-count').textContent=unknownServings?`${portions}× original recipe`:`${portions} portion${portions===1?'':'s'}`;$('#cook-portion-less').disabled=portions<=1;$('#cook-portion-more').disabled=portions===100;$('#cook-scale-note').hidden=portions===baseServings;
   $('#cook-ingredients').innerHTML=ingredientsForPortions(portions).map(i=>`<li><button type="button" data-cook-ingredient>${esc(i)}</button></li>`).join('');
  }
  dialog.addEventListener('click',e=>{
@@ -42,16 +42,16 @@ export function setupCookMode({esc,toast}){
   const item=e.target.closest('[data-cook-ingredient]');if(item)item.classList.toggle('done');
  });
  $('#cook-prev').onclick=()=>{if(index>0){index--;render();}};
- $('#cook-portion-less').onclick=()=>{if(portions>1){portions--;renderIngredients();}};
+ $('#cook-portion-less').onclick=()=>{if(portions>1){portions=Math.max(1,portions-1);renderIngredients();}};
  $('#cook-portion-more').onclick=()=>{if(portions<100){portions++;renderIngredients();}};
  $('#cook-next').onclick=()=>{if(index<steps.length-1){index++;render();}else dialog.close();};
  $('.cook-close').onclick=()=>dialog.close();
  $('#cook-ingredients-toggle').onclick=e=>{const list=$('#cook-ingredients');list.hidden=!list.hidden;e.target.setAttribute('aria-expanded',String(!list.hidden));};
  dialog.addEventListener('keydown',e=>{if(e.key==='ArrowRight')$('#cook-next').click();if(e.key==='ArrowLeft')$('#cook-prev').click();});
  dialog.addEventListener('close',()=>{wakeLock?.release().catch(()=>{});wakeLock=null;if(timers.some(t=>!t.done))toast('Cook mode closed · your timers are still running');});
- return {open(recipe,ingredientList,originalServings=1){
+ return {open(recipe,ingredientList,originalServings=1,chosenPortions=originalServings){
   steps=instructionSteps(recipe.instructions);if(!steps.length)return toast('This recipe has no method steps to cook from.');index=0;
-  portions=1;baseServings=originalServings;unknownServings=!!recipe.yieldUnverified;ingredientsForPortions=ingredientList;$('#cook-title').textContent=recipe.name;renderIngredients();$('#cook-ingredients').hidden=true;$('#cook-ingredients-toggle').setAttribute('aria-expanded','false');
+  portions=Math.max(1,Math.min(100,chosenPortions));baseServings=originalServings;unknownServings=!!recipe.yieldUnverified;ingredientsForPortions=ingredientList;$('#cook-title').textContent=recipe.name;renderIngredients();$('#cook-ingredients').hidden=true;$('#cook-ingredients-toggle').setAttribute('aria-expanded','false');
   render();renderTimers();if(timers.length&&!ticker)ticker=setInterval(renderTimers,500);dialog.showModal();$('#cook-title').focus();keepAwake();
  }};
 }
