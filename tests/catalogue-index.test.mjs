@@ -78,3 +78,9 @@ test('pantry ranking treats staples as available and lists what is missing',()=>
  assert.equal(result.recipes[0].missingCount,0);assert.deepEqual(result.recipes[1].missing,['red bell pepper','fish sauce']);
  assert.equal(pantryIndex(index,[]).total,0);
 });
+
+test('whole words win over words that merely start the same, while part-words still work',()=>{
+ const index=buildIndex([...Array.from({length:20},(_,i)=>recipe('p'+i,'Pea soup '+i)),recipe('nut','Peanut stew'),recipe('pear','Pear tart')]);
+ assert.equal(searchIndex(index,'peas').total,20);assert.equal(indexFacets(index,{},'peas').counts.cuisines.Thai,20);
+ assert.deepEqual(searchIndex(index,'peanu').recipes.map(r=>r.providerId),['nut']);
+});
