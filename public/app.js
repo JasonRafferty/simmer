@@ -13,7 +13,10 @@ new MutationObserver(changes=>{for(const {target}of changes){if(target.tagName!=
 function placeToast(){const host=openDialogs.at(-1)??document.body,message=$('#toast');if(message.parentElement!==host)host.append(message);}
 function toast(s,undoToken){placeToast();$('#toast').replaceChildren(document.createTextNode(s));if(undoToken){const button=document.createElement('button');button.textContent='Undo';button.onclick=()=>action(async()=>{state=await api('undo',{token:undoToken});render();toast('Restored');});$('#toast').append(button);}$('#toast').classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('#toast').classList.remove('show'),undoToken?12000:4500);}
 async function api(path,body){const r=await fetch('/api/'+path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});const data=await r.json();if(!r.ok){const e=Error(data.error||'Something went wrong.');e.status=r.status;throw e;}return data;}
-async function refresh(){try{state=await api('state');render();$('#sync').textContent='Shared with Jason & Wah';}catch{$('#sync').textContent='Can’t connect · try again';}}
+let shownState='';
+async function refresh(){try{const next=await api('state'),current=JSON.stringify([next.recipes,next.meals,localDate(new Date())]);
+  // Nothing new since the last check: leave the page alone. Compare with what is on screen, including our own edits.
+  if(current!==shownState||current!==JSON.stringify([state.recipes,state.meals,localDate(new Date())])){state=next;shownState=current;render();}$('#sync').textContent='Shared with Jason & Wah';}catch{$('#sync').textContent='Can’t connect · try again';}}
 async function action(fn){if(busy)return;busy=true;try{await fn();}catch(e){toast(e.message);}finally{busy=false;}}
 function show(id){const d=$('#'+id);d.showModal();d.querySelector('h2')?.setAttribute('tabindex','-1');d.querySelector('h2')?.focus({preventScroll:true});}
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
@@ -30,7 +33,7 @@ function render(){
   const query=$('#search').value.toLowerCase();const recipes=state.recipes.filter(r=>r.name.toLowerCase().includes(query));
   $('#recipe-grid').innerHTML=recipes.length?recipes.map(r=>`<button class="recipe-card" data-recipe="${r.id}"><div class="recipe-cover">${r.image?`<img src="${esc(r.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:'♨'}</div><div class="copy"><b>${esc(r.name)}</b><small>${r.prep+r.cook?r.prep+r.cook+' min · ':''}${r.yieldUnverified?'Original recipe · servings unknown':r.servings+' portions'}</small></div></button>`).join(''):`<div class="empty-state"><b>${query?'Nothing found just yet':'Your favourites live here'}</b>${query?'Try another name.':'Add a recipe you love, or import one from a link.<br>Saved for both of you.'}</div>`;
   document.querySelectorAll('.slot.filled').forEach(slot=>{const meal=state.meals.find(m=>m.slot===slot.dataset.slot),r=state.recipes.find(r=>r.id===meal?.recipe);if(r?.image){const img=document.createElement('img');img.src=r.image;img.alt='';img.className='meal-photo';img.referrerPolicy='no-referrer';slot.prepend(img);}});
-  renderDiscovery();
+  updateSavedBadges();
 }
 $('#previous').onclick=()=>{offset--;moving=null;render();};$('#next').onclick=()=>{offset++;moving=null;render();};$('#today').onclick=()=>{offset=0;moving=null;render();};$('#search').oninput=render;
 function renderPicker(){const query=$('#picker-query').value.trim().toLowerCase();const matches=state.recipes.filter(r=>r.name.toLowerCase().includes(query));const shown=matches.slice(0,8);$('#picker-count').textContent=matches.length>8?`Showing 8 of ${matches.length} · type to narrow it down`:`${matches.length} saved recipe${matches.length===1?'':'s'}`;$('#picker-list').innerHTML=shown.length?shown.map(r=>`<button class="picker-recipe" data-pick="${r.id}">${r.image?`<img src="${esc(r.image)}" alt="" referrerpolicy="no-referrer">`:''}<span>${esc(r.name)}</span></button>`).join(''):'<p class="hint">No saved recipes match. Search for a new recipe below.</p>';}
@@ -113,8 +116,12 @@ function applyFilters(filters){
 }
 $('#clear-filters').onclick=()=>{for(const key of FILTERS)$('#discover-'+key).value='';filterPickers.sync();discover($('#discover-query').value);};
 function persistDiscovery(){try{sessionStorage.setItem('simmer-discovery',JSON.stringify({version:'filters-v4',query:$('#discover-query').value,more:discoverMore,seed:discoverSeed,total:discoverTotal,mode:discoverMode,searched:discoverQuery,pantry:pantryItems,status:$('#discover-status').textContent,time:selectedFilterValues($('#discover-time')),category:selectedFilterValues($('#discover-category')),cuisine:selectedFilterValues($('#discover-cuisine')),style:selectedFilterValues($('#discover-style')),effort:selectedFilterValues($('#discover-effort')),recipes:discovery,scroll:discoverScroll}));}catch{}}
-function renderDiscovery(){
-  $('#discover-results').innerHTML=discovery.filter(r=>!failedPhotos.has(r.providerId)).map(r=>{const saved=state.recipes.some(s=>s.providerId===r.providerId);const about=discoverMode==='pantry'?(r.missingCount?`Missing ${r.missingCount}: ${r.missing.join(', ')}${r.missingCount>r.missing.length?'…':''}`:'✓ You have everything'):[r.cuisine,r.style||r.category].filter(Boolean).join(' · ');const meta=[about,r.ingredientCount?r.ingredientCount+' ingredients':''].filter(Boolean).join(' · ');return `<button class="recipe-card" data-discover="${r.providerId}"><div class="recipe-cover">${r.image?`<img src="${esc(r.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:'♨'}${saved?'<span class="saved-badge">✓ Already saved</span>':''}</div><div class="copy"><b>${esc(r.name)}</b><small>${esc(meta||'See recipe →')}</small></div></button>`;}).join('');
+const savedBadge='<span class="saved-badge">✓ Already saved</span>';
+// Only touches cards whose saved state changed, so photos and scrolling are undisturbed.
+function updateSavedBadges(){const saved=new Set(state.recipes.map(r=>r.providerId).filter(Boolean));for(const card of document.querySelectorAll('#discover-results [data-discover]')){const badge=card.querySelector('.saved-badge'),isSaved=saved.has(card.dataset.discover);if(isSaved&&!badge)card.querySelector('.recipe-cover').insertAdjacentHTML('beforeend',savedBadge);else if(!isSaved&&badge)badge.remove();}}
+function renderDiscovery(added=null){
+  const saved=new Set(state.recipes.map(r=>r.providerId).filter(Boolean)),cards=(added??discovery).filter(r=>!failedPhotos.has(r.providerId)).map(r=>{const about=discoverMode==='pantry'?(r.missingCount?`Missing ${r.missingCount}: ${r.missing.join(', ')}${r.missingCount>r.missing.length?'…':''}`:'✓ You have everything'):[r.cuisine,r.style||r.category].filter(Boolean).join(' · ');const meta=[about,r.ingredientCount?r.ingredientCount+' ingredients':''].filter(Boolean).join(' · ');return `<button class="recipe-card" data-discover="${r.providerId}"><div class="recipe-cover">${r.image?`<img src="${esc(r.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:'♨'}${saved.has(r.providerId)?savedBadge:''}</div><div class="copy"><b>${esc(r.name)}</b><small>${esc(meta||'See recipe →')}</small></div></button>`;}).join('');
+  if(added)$('#discover-results').insertAdjacentHTML('beforeend',cards);else $('#discover-results').innerHTML=cards;
   $('#discover-more').textContent=discoverMore!=null?'Loading more recipes…':discovery.length>12?'That’s everything for this search.':'';
 }
 let scrollTimer;addEventListener('scroll',()=>{if(currentTab==='discover'){clearTimeout(scrollTimer);scrollTimer=setTimeout(()=>{discoverScroll=scrollY;persistDiscovery();},100);}},{passive:true});
@@ -148,7 +155,7 @@ async function discover(query,retry=0){
 async function loadMore(){
   if(loadingMore||discoverMore==null)return;loadingMore=true;const sequence=searchSequence;
   try{const result=await api(discoverMode==='pantry'?'discover/pantry?'+pantryParams(discoverMore):'discover?'+searchParams(discoverQuery,{seed:discoverSeed,offset:discoverMore}));if(sequence!==searchSequence)return;
-    const seen=new Set(discovery.map(r=>r.providerId));discovery.push(...result.recipes.filter(r=>!seen.has(r.providerId)));discoverMore=result.nextOffset;renderDiscovery();persistDiscovery();
+    const seen=new Set(discovery.map(r=>r.providerId));const added=result.recipes.filter(r=>!seen.has(r.providerId));discovery.push(...added);discoverMore=result.nextOffset;renderDiscovery(added);persistDiscovery();
   }catch(e){toast(e.message);}finally{loadingMore=false;}
   keepFilling();
 }
