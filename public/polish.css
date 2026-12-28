@@ -50,3 +50,19 @@
 @keyframes sheet{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}
 .recipe-card:active,.slot:active{transform:scale(.98)}
 .recipe-card,.slot{transition:transform .12s}
+/* header actions */
+.header-actions{display:flex;align-items:center;gap:4px;margin-right:-8px}
+.header-actions .sync{margin-right:8px}
+.round-button{display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:none;color:var(--ink);transition:transform .12s,background .12s}
+.round-button:active{background:#e7e0dc;transform:scale(.95)}
+.round-button:disabled{opacity:1}
+.round-button .done-icon,.round-button.done .refresh-icon{display:none}
+.round-button.done .done-icon{display:block;color:#4d7a3a}
+.round-button.busy .refresh-icon{animation:refresh-spin .8s linear infinite}
+@keyframes refresh-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.round-button.busy .refresh-icon{animation:refresh-spin 2s linear infinite!important}}
+.setting-row{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:64px;padding:12px 0;border-top:1px solid var(--line);font-size:.9rem}
+.setting-row small{display:block;margin-top:3px;color:var(--muted);font-size:.78rem;line-height:1.4}
+.setting-stepper{display:flex;align-items:center;gap:8px;flex:none}
+.setting-stepper button{width:44px;height:44px;border:0;border-radius:12px;background:#f1ebe7;font-size:1.2rem}
+.setting-stepper b{min-width:28px;text-align:center}

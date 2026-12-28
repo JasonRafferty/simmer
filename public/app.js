@@ -18,6 +18,7 @@ async function refresh(){try{const next=await api('state'),current=JSON.stringif
   // Nothing new since the last check: leave the page alone. Compare with what is on screen, including our own edits.
   if(current!==shownState||current!==JSON.stringify([state.recipes,state.meals,localDate(new Date())])){state=next;shownState=current;render();}$('#sync').textContent='Shared with Jason & Wah';}catch{$('#sync').textContent='Can’t connect · try again';}}
 async function action(fn){if(busy)return;busy=true;try{await fn();}catch(e){toast(e.message);}finally{busy=false;}}
+let usualPortions=2;try{const stored=Number(localStorage.getItem('simmer-usual-portions'));if(Number.isInteger(stored)&&stored>=1&&stored<=20)usualPortions=stored;}catch{}
 function show(id){const d=$('#'+id);d.showModal();d.querySelector('h2')?.setAttribute('tabindex','-1');d.querySelector('h2')?.focus({preventScroll:true});}
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
 document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{if(e.target===d){const r=d.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)d.close();}}));
@@ -54,7 +55,7 @@ document.addEventListener('touchmove',e=>{if(moving&&suppress&&e.touches.length=
 document.addEventListener('touchend',()=>{if(moving&&drag){const dest=document.elementFromPoint(drag.x,drag.y)?.closest('[data-slot]');if(dest&&dest.dataset.slot!==moving)moveTo(dest.dataset.slot);drag=null;}},{passive:true});
 async function moveTo(to){await action(async()=>{state=await api('meal/move',{from:moving,to});moving=null;render();toast('Meal moved');});}
 $('#calendar').onclick=e=>{const slot=e.target.closest('[data-slot]');if(!slot)return;if(suppress){suppress=false;return;}if(moving){if(slot.dataset.slot===moving){moving=null;render();}else moveTo(slot.dataset.slot);return;}const meal=state.meals.find(m=>m.slot===slot.dataset.slot);if(meal?.recipe)openDetail(meal.recipe,meal.servings,meal.slot);else{picker(slot.dataset.slot);if(meal)$('#quick-meal-name').value=meal.name;}};
-$('#picker-list').onclick=e=>{const b=e.target.closest('[data-pick]');if(b)action(async()=>{const r=state.recipes.find(r=>r.id===b.dataset.pick);state=await api('meal',{slot:pickSlot,recipe:b.dataset.pick,servings:r?.yieldUnverified?1:2});$('#picker').close();render();});};
+$('#picker-list').onclick=e=>{const b=e.target.closest('[data-pick]');if(b)action(async()=>{const r=state.recipes.find(r=>r.id===b.dataset.pick);state=await api('meal',{slot:pickSlot,recipe:b.dataset.pick,servings:r?.yieldUnverified?1:usualPortions});$('#picker').close();render();});};
 function editor(recipe={}){const f=$('#recipe-form');f.reset();for(const name of ['id','name','servings','prep','cook','instructions','image','source'])f.elements[name].value=recipe[name]??({servings:2,prep:0,cook:0}[name]??'');f.elements.ingredients.value=(recipe.ingredients??[]).join('\n');$('#editor-title').textContent=recipe.id?'Edit recipe':'New recipe';show('editor');}
 $('#new-recipe').onclick=()=>{pickSlot=null;editor();};
 $('#quick-meal-form').onsubmit=e=>{e.preventDefault();action(async()=>{state=await api('meal',{slot:pickSlot,name:$('#quick-meal-name').value,servings:2});$('#picker').close();render();toast('Meal planned');});};
@@ -62,11 +63,11 @@ $('#meal-cancel').onclick=()=>{moving=null;render();};
 $('#meal-delete').onclick=()=>action(async()=>{state=await api('meal/remove',{slot:moving});moving=null;render();toast('Meal removed',state.undoToken);});
 $('#meal-edit').onclick=()=>{const meal=state.meals.find(m=>m.slot===moving);moving=null;render();if(meal?.recipe)openDetail(meal.recipe,meal.servings,meal.slot);else if(meal){picker(meal.slot);$('#quick-meal-name').value=meal.name;}};
 $('#picker-search').onclick=()=>{pickerTransfer=true;$('#picker').close();tab('discover');toast('Choose a recipe, then tap Add to our week.');};
-$('#recipe-form').onsubmit=e=>{e.preventDefault();action(async()=>{const body=Object.fromEntries(new FormData(e.target));const prior=state.recipes.find(r=>r.id===body.id);if(prior?.providerId)Object.assign(body,{providerId:prior.providerId,yieldUnverified:prior.yieldUnverified&&Number(body.servings)===prior.servings});body.ingredients=body.ingredients.split('\n').filter(s=>s.trim());const recipe=await api('recipe',body);if(pickSlot){await api('meal',{slot:pickSlot,recipe:recipe.id,servings:recipe.yieldUnverified?1:2});pickSlot=null;}$('#editor').close();await refresh();toast('Recipe saved for both of you');});};
+$('#recipe-form').onsubmit=e=>{e.preventDefault();action(async()=>{const body=Object.fromEntries(new FormData(e.target));const prior=state.recipes.find(r=>r.id===body.id);if(prior?.providerId)Object.assign(body,{providerId:prior.providerId,yieldUnverified:prior.yieldUnverified&&Number(body.servings)===prior.servings});body.ingredients=body.ingredients.split('\n').filter(s=>s.trim());const recipe=await api('recipe',body);if(pickSlot){await api('meal',{slot:pickSlot,recipe:recipe.id,servings:recipe.yieldUnverified?1:usualPortions});pickSlot=null;}$('#editor').close();await refresh();toast('Recipe saved for both of you');});};
 $('#import-form').onsubmit=e=>{e.preventDefault();action(async()=>{const button=e.target.querySelector('button');button.disabled=true;button.textContent='Importing…';try{const recipe=await api('import',{url:$('#import-url').value});pickSlot=null;editor(recipe);toast('Imported · check the recipe before saving');}finally{button.disabled=false;button.textContent='Import ↗';}});};
 $('#recipe-grid').onclick=e=>{const card=e.target.closest('[data-recipe]');if(card)openDetail(card.dataset.recipe);};
 let detailSlot=null;
-function openDetail(id,servings=null,slot=null){detailRecipe=state.recipes.find(r=>r.id===id);detailServings=servings??(detailRecipe?.yieldUnverified?1:2);detailSlot=slot;if(!detailRecipe)return;renderDetail();show('detail');}
+function openDetail(id,servings=null,slot=null){detailRecipe=state.recipes.find(r=>r.id===id);detailServings=servings??(detailRecipe?.yieldUnverified?1:usualPortions);detailSlot=slot;if(!detailRecipe)return;renderDetail();show('detail');}
 const recipeBaseServings=r=>r.yieldUnverified?1:r.servings;
 const amountLabel=(r,n)=>r.yieldUnverified?`${n}× original recipe`:`${n} portion${n===1?'':'s'}`;
 function renderDetail(){
@@ -191,7 +192,7 @@ let ideaPool=[];
 function rotateIdeas(){const previous=new Set([...document.querySelectorAll('.search-chips [data-query]')].map(b=>b.dataset.query));const choices=ideaPool.filter(x=>!previous.has(x));for(let i=choices.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[choices[i],choices[j]]=[choices[j],choices[i]];}$('.search-chips').innerHTML=choices.slice(0,4).map(x=>`<button data-query="${esc(x)}">${esc(x)}</button>`).join('')+'<button data-more-ideas aria-label="Show more adventurous recipe ideas">↻ More ideas</button><button data-surprise>Surprise us</button>';}
 api('discover/ideas').then(({ideas})=>{ideaPool=ideas;rotateIdeas();}).catch(()=>{$('.search-chips').innerHTML='';});
 $('.search-chips').onclick=e=>{const b=e.target.closest('[data-query]');if(b){for(const key of FILTERS)setFilterValues($('#discover-'+key),[]);filterPickers.sync();discover(b.dataset.query);}if(e.target.closest('[data-more-ideas]'))rotateIdeas();const surprise=e.target.closest('[data-surprise]');if(surprise)action(()=>surpriseMe(surprise));};
-$('#discover-results').onclick=e=>{const card=e.target.closest('[data-discover]');if(card)action(async()=>{discoverScroll=scrollY;persistDiscovery();const saved=state.recipes.find(r=>r.providerId===card.dataset.discover);detailRecipe=saved??await api('discover/recipe?id='+encodeURIComponent(card.dataset.discover));detailServings=detailRecipe.yieldUnverified?1:2;detailSlot=null;renderDetail();show('detail');});};
+$('#discover-results').onclick=e=>{const card=e.target.closest('[data-discover]');if(card)action(async()=>{discoverScroll=scrollY;persistDiscovery();const saved=state.recipes.find(r=>r.providerId===card.dataset.discover);detailRecipe=saved??await api('discover/recipe?id='+encodeURIComponent(card.dataset.discover));detailServings=detailRecipe.yieldUnverified?1:usualPortions;detailSlot=null;renderDetail();show('detail');});};
 $('#shop-week').onclick=()=>action(async()=>{const week=new Set(dates().map(localDate));const meals=state.meals.filter(m=>m.recipe&&week.has(m.slot.slice(0,10))).sort((a,b)=>a.slot.localeCompare(b.slot));if(!meals.length)return toast('Choose a saved recipe to shop its ingredients. Name-only meals have no ingredients.');await openShopping(meals.map(m=>({...m,label:`${new Date(m.slot.slice(0,10)+'T12:00:00').toLocaleDateString('en-GB',{weekday:'short'})} ${m.slot.split(':')[1]} · ${state.recipes.find(r=>r.id===m.recipe)?.name}`,selected:true})),'Weekly meals');});
 let shoppingOverrides=new Map();
 async function openShopping(meals,name){shoppingMeals=meals;shoppingOverrides=new Map();requestId=crypto.randomUUID();$('#new-list-name').value=name;$('#send-preview').hidden=true;$('#confirm-send').hidden=true;$('#tally-list').innerHTML='<option value="">Create a new shared list</option>';$('#new-list-label').hidden=false;renderMealSelection();buildShopping();show('shopping');try{const lists=await api('tally/lists');$('#tally-list').innerHTML+='<optgroup label="Existing shared shopping lists">'+lists.map(l=>`<option value="${l.id}">${esc(l.name)}</option>`).join('')+'</optgroup>';}catch(e){toast(e.message);}}
@@ -237,5 +238,23 @@ $('#install-go').onclick=async()=>{if(!installEvent)return;installEvent.prompt()
 $('#install-close').onclick=()=>hideInstall(INSTALL_SNOOZE_DAYS);
 addEventListener('appinstalled',()=>{hideInstall(0);toast('Installed · open Simmer from your home screen');});
 if(IS_IOS)setTimeout(showInstall,1500);
+// Settings, and a refresh that works like our other apps: check the connection, pick up a new version, then reload in place.
+function renderSettings(){$('#usual-portions').textContent=usualPortions;$('#usual-less').disabled=usualPortions<=1;$('#usual-more').disabled=usualPortions>=20;$('#settings-install').hidden=isInstalledApp()||!(installEvent||IS_IOS);$('#settings-status').textContent=$('#sync').textContent+(catalogueCount>0?` · ${catalogueCount.toLocaleString()} recipes to search`:'');}
+function setUsualPortions(n){usualPortions=Math.max(1,Math.min(20,n));try{localStorage.setItem('simmer-usual-portions',String(usualPortions));}catch{}renderSettings();}
+$('#open-settings').onclick=()=>{renderSettings();show('settings');};
+$('#usual-less').onclick=()=>setUsualPortions(usualPortions-1);$('#usual-more').onclick=()=>setUsualPortions(usualPortions+1);
+$('#settings-install-go').onclick=()=>{try{localStorage.removeItem('simmer-install-snooze');}catch{}$('#settings').close();showInstall();};
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function updateApp(){const registration=await navigator.serviceWorker?.getRegistration();await registration?.update();const worker=registration?.installing??registration?.waiting;if(worker&&worker.state!=='activated')await new Promise(resolve=>worker.addEventListener('statechange',()=>{if(['activated','redundant'].includes(worker.state))resolve();}));}
+$('#refresh').onclick=async()=>{
+  const button=$('#refresh');button.disabled=true;button.classList.add('busy');
+  try{await Promise.all([api('catalogue/status'),pause(800)]);}catch{button.disabled=false;button.classList.remove('busy');return toast('Couldn’t refresh. Check your connection.');}
+  await Promise.race([updateApp().catch(()=>{}),pause(8000)]);
+  if(currentTab==='discover')discoverScroll=scrollY;persistDiscovery();
+  try{sessionStorage.setItem('simmer-refreshed',JSON.stringify({tab:currentTab,week:offset,scroll:scrollY}));}catch{}
+  location.reload();
+};
+let refreshed=null;try{refreshed=JSON.parse(sessionStorage.getItem('simmer-refreshed')||'null');sessionStorage.removeItem('simmer-refreshed');}catch{}
+if(refreshed){offset=refreshed.week??0;if(refreshed.tab&&refreshed.tab!=='discover'){tab(refreshed.tab);discoverScroll=savedDiscovery?.scroll??0;}$('#refresh').classList.add('done');setTimeout(()=>$('#refresh').classList.remove('done'),1600);}
 if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));
-await refresh();setInterval(()=>{if(!document.hidden&&!document.querySelector('dialog[open]')&&!moving&&!hold)refresh();},7000);
+await refresh();if(refreshed&&currentTab!=='discover')requestAnimationFrame(()=>scrollTo({top:refreshed.scroll??0,behavior:'instant'}));setInterval(()=>{if(!document.hidden&&!document.querySelector('dialog[open]')&&!moving&&!hold)refresh();},7000);
