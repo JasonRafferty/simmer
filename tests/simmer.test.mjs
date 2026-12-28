@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parse,scaled,combine,mergeQuantity,rebuildRows,quantity} from '../lib/ingredients.js';
-import {instructionSteps} from '../lib/steps.js';
+import {parse,scaled,combine,combineShopping,mergeQuantity,rebuildRows,quantity} from '../lib/ingredients.js';
+import {instructionSteps,addTemperatures} from '../lib/steps.js';
 import {extractRecipe,publicIPv4} from '../lib/import.js';
 import {createServer} from 'node:http';
 import {spawn} from 'node:child_process';
@@ -24,7 +24,7 @@ test('scaling, fractions and safe compatible merging',()=>{
   assert.equal(parse('1-2 onions').amount,null);
   const rows=rebuildRows([parse('200g pasta'),parse('2 onions')]);const overrides=new Map([[rows[0].identity,{name:'Wholewheat pasta',amount:175,unit:'g'}],[rows[1].identity,{selected:false}]]);
   const updated=rebuildRows([parse('400g pasta'),parse('4 onions')],overrides);assert.equal(updated[0].name,'Wholewheat pasta');assert.equal(updated[0].amount,175);assert.equal(updated[1].selected,false);
-  assert.deepEqual(instructionSteps('STEP 1\nHeat at 180°C for 20 minutes.\n\nSTEP 2\nCheck it is cooked.'),['Heat at 180°C for 20 minutes.','Check it is cooked.']);
+  assert.deepEqual(instructionSteps('STEP 1\nHeat at 180°C for 20 minutes.\n\nSTEP 2\nCheck it is cooked.'),['Heat at 180°C (gas mark 4) for 20 minutes.','Check it is cooked.']);
 });
 test('imperial ingredient measurements display and merge in metric units',()=>{
  assert.equal(quantity(parse('1 lb potatoes')),'454 g');
@@ -38,6 +38,35 @@ test('imperial ingredient measurements display and merge in metric units',()=>{
  assert.equal(quantity(combine([parse('1 cup milk'),parse('60 ml milk')])[0]),'300 ml');
  assert.equal(mergeQuantity('240 ml',parse('1 cup milk')),'480 ml');
  assert.equal(mergeQuantity('100 g',parse('1 cup flour')),null);
+});
+test('ranges, unusual fractions, sticks, quarts and tins are read and scaled',()=>{
+ const show=line=>{const i=parse(line);return quantity(i)+'|'+i.name;};
+ assert.equal(show('2-3 cups flour'),'480–720 ml|flour');assert.equal(quantity(scaled(['2-3 cups flour'],1,2)[0]),'960–1440 ml');assert.equal(parse('2-3 cups flour').needsReview,true);
+ assert.equal(show('⅜ cup sugar'),'90 ml|sugar');assert.equal(show('1 ⅞ cups milk'),'450 ml|milk');assert.equal(show('2-1/2 cups flour'),'600 ml|flour');
+ assert.equal(show('1 stick butter'),'113 g|butter');assert.equal(show('1 cinnamon stick'),'1|cinnamon stick');assert.equal(show('1 quart stock'),'946 ml|stock');
+ assert.equal(show('1 (14-ounce) can tomatoes'),'1 tin|tomatoes (14-ounce)');assert.equal(show('1 cup plus 2 Tbsp. sugar'),'270 ml|sugar');assert.equal(show('8 oz./225 g flour'),'227 g|flour');
+ assert.equal(show('9-inch pie dish'),'|9-inch pie dish');assert.equal(show('8 1/3-inch-thick slices bread'),'8|1/3-inch-thick slices bread');
+});
+test('shopping combines the same ingredient however it is prepared, but keeps real differences',()=>{
+ const rows=lines=>combineShopping(lines.map(parse)).map(i=>quantity(i)+'|'+i.name);
+ assert.deepEqual(rows(['1 onion','2 onions','1 onion, chopped','1 large onion']),['5|onions']);
+ assert.deepEqual(rows(['2 cloves garlic','2 garlic cloves, minced']),['4 cloves|garlic']);
+ assert.deepEqual(rows(['2–3 carrots','1–2 carrots, sliced']),['3–5|carrots']);
+ assert.equal(rows(['1 tsp dried thyme','1 tsp thyme']).length,2);
+ assert.equal(rows(['1 (14-oz) can tomatoes','1 (28-oz) can tomatoes']).length,2);
+ assert.equal(rows(['500 g boneless, skinless chicken breasts','200 g chicken thighs']).length,2);
+});
+test('Celsius and gas marks are added beside the original temperatures',()=>{
+ for(const [from,to] of [
+  ['Preheat oven to 350°F.','Preheat oven to 350°F (180°C, gas mark 4).'],
+  ['Preheat the oven to 425°F (220°C).','Preheat the oven to 425°F (220°C, gas mark 7).'],
+  ['Preheat oven to 350°F/180°C.','Preheat oven to 350°F/180°C (gas mark 4).'],
+  ['Heat oven to 200C/180C fan/gas 6.','Heat oven to 200C/180C fan/gas 6.'],
+  ['Roast at 325–350°F.','Roast at 325–350°F (160–180°C, gas mark 3–4).'],
+  ['Heat oil to 350°F.','Heat oil to 350°F (177°C).'],
+  ['Cook until a thermometer registers 165°F.','Cook until a thermometer registers 165°F (74°C).'],
+  ['Bake, rotating pan 180 degrees halfway.','Bake, rotating pan 180 degrees halfway.'],
+ ])assert.equal(addTemperatures(from),to);
 });
 test('structured recipe import and private network blocking',()=>{
   const data={'@graph':[{'@type':['Recipe'],name:'Pasta &amp; peas',recipeYield:'4 servings',recipeIngredient:['200g pasta','100g peas'],recipeInstructions:[{'@type':'HowToSection',itemListElement:[{text:'Boil pasta.'},{text:'Add peas.'}]}],prepTime:'PT10M',cookTime:'PT1H5M',image:[{url:'https://example.com/photo.jpg'}]}]};
@@ -61,6 +90,7 @@ test('persistent shared calendar and confirmed Tally sends',async t=>{
   await api('meal',{slot:'2026-10-14:lunch',name:'Pasta salad'});await api('meal/move',{from:'2026-10-14:lunch',to:'2026-10-13:dinner'});assert.equal((await api('state')).data.meals.find(m=>m.slot==='2026-10-13:dinner').name,'Pasta salad');const quickRemoved=await api('meal/remove',{slot:'2026-10-13:dinner'});await api('undo',{token:quickRemoved.data.undoToken});assert.equal((await api('state')).data.meals.find(m=>m.slot==='2026-10-13:dinner').name,'Pasta salad');await api('meal/remove',{slot:'2026-10-13:dinner'});await api('meal/move',{from:'2026-10-14:lunch',to:'2026-10-13:dinner'});assert.equal((await api('state')).data.recipes.length,1);
   const body={listId:'groceries',ingredients:[parse('200g pasta')]};const preview=(await api('tally/preview',body)).data;assert.equal(preview.rows[0].merged,'700 g');assert.equal(sent.length,0);
   const conflict=(await api('tally/preview',{ingredients:[parse('200g flour'),parse('1 cup flour')]})).data;assert.equal(conflict.rows[0].action,'review');assert.equal(conflict.rows[1].action,'review');
+  tally.lists[0].items.push({id:'onion',text:'Onions',qty:'2',done:false});const loose=(await api('tally/preview',{listId:'groceries',ingredients:[parse('1 onion, chopped')]})).data;assert.equal(loose.rows[0].existing.id,'onion');assert.equal(loose.rows[0].merged,'3');assert.equal((await api('tally/preview',{listId:'groceries',ingredients:[parse('100 g onion')]})).data.rows[0].action,'add');tally.lists[0].items.pop();
   assert.equal((await api('tally/send',{...body,version:0,requestId:'stale'})).status,409);
   const send={...body,version:preview.version,requestId:'once'};assert.equal((await api('tally/send',send)).status,200);assert.equal(sent.length,1);assert.equal(sent[0].qty,'700 g');await api('tally/send',send);assert.equal(sent.length,1);
   await stop();await start();s=(await api('state')).data;assert.equal(s.recipes.length,1);assert.equal(s.meals.length,2);await api('tally/send',send);assert.equal(sent.length,1);

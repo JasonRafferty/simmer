@@ -4,7 +4,7 @@ import {mkdir,readFile} from 'node:fs/promises';
 import {resolve,extname,join} from 'node:path';
 import {randomUUID,timingSafeEqual} from 'node:crypto';
 import {fetchRecipePage,extractRecipe} from './lib/import.js';
-import {combine,key,quantity,mergeQuantity} from './lib/ingredients.js';
+import {combineShopping,shoppingKey,key,quantity,mergeQuantity} from './lib/ingredients.js';
 import {openCatalogue,configureCatalogue,searchCataloguePage,surpriseCatalogue,pantryCatalogue,getCatalogueRecipe,catalogueStatus,catalogueFilters,catalogueIdeas,localImageExists,removeCatalogueRecipe} from './lib/catalogue.js';
 import {manualClassification,classificationChanges,applyClassificationChanges} from './lib/manual-classification.js';
 import {estimateMinutes} from './lib/catalogue-index.js';
@@ -31,10 +31,19 @@ async function tally(path,body){const r=await fetch(tallyURL+path,{method:body?'
 async function deliver(requestId,payload){const result=await tally('/api/integrations/simmer',payload);db.prepare('UPDATE sends SET data=? WHERE id=?').run(JSON.stringify(result),requestId);return result;}
 function preview(body,lists){
   if(!Array.isArray(body.ingredients)||body.ingredients.length>200)throw Error('Select up to 200 ingredients.');
-  const ingredients=combine(body.ingredients.map(i=>{if(!i||!text(i.name,180)||i.needsReview||!(i.amount===null||(Number.isFinite(i.amount)&&i.amount>0&&i.amount<=100000)))throw Error('Check ingredient quantities; resolve ranges before sending.');return {name:text(i.name,180),amount:i.amount,unit:text(i.unit,20),quantityText:text(i.quantityText,40)};}));
+  const ingredients=combineShopping(body.ingredients.map(i=>{if(!i||!text(i.name,180)||i.needsReview||!(i.amount===null||(Number.isFinite(i.amount)&&i.amount>0&&i.amount<=100000)))throw Error('Check ingredient quantities; resolve ranges before sending.');return {name:text(i.name,180),amount:i.amount,unit:text(i.unit,20),quantityText:text(i.quantityText,40)};}));
   const list=body.listId?lists.find(l=>l.id===body.listId&&l.kind==='shopping'&&l.shared):null;
   if(body.listId&&!list)throw Error('Choose a shared shopping list.');
-  return ingredients.map(i=>{const incompatible=ingredients.filter(x=>key(x.name)===key(i.name)).length>1;const matches=list?.items.filter(x=>!x.done&&key(x.text)===key(i.name))??[];const existing=matches[0];const merged=existing&&matches.length===1?mergeQuantity(existing.qty??'',i):null;return {...i,qty:quantity(i),existing:existing?{id:existing.id,qty:existing.qty,text:existing.text}:null,merged,action:incompatible?'review':existing?(merged===null?'review':'merge'):'add'};});
+  return ingredients.map(i=>{
+    const incompatible=ingredients.filter(x=>key(x.name)===key(i.name)).length>1,open=list?.items.filter(x=>!x.done)??[];
+    let matches=open.filter(x=>key(x.text)===key(i.name)),existing=matches[0],merged=existing&&matches.length===1?mergeQuantity(existing.qty??'',i):null;
+    // "onion" can top up "Onions" already in Tally, but only when it is the one clear match and the amounts add up.
+    if(!existing&&ingredients.filter(x=>shoppingKey(x.name)===shoppingKey(i.name)).length===1){
+      const similar=open.filter(x=>shoppingKey(x.text)===shoppingKey(i.name)),total=similar.length===1?mergeQuantity(similar[0].qty??'',i):null;
+      if(total!==null){existing=similar[0];merged=total;}
+    }
+    return {...i,qty:quantity(i),existing:existing?{id:existing.id,qty:existing.qty,text:existing.text}:null,merged,action:incompatible?'review':existing?(merged===null?'review':'merge'):'add'};
+  });
 }
 const server=createServer(async(req,res)=>{try{
   const url=new URL(req.url,'http://localhost');
