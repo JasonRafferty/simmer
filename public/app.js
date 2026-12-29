@@ -44,7 +44,9 @@ const duration=n=>n<60?`${n} min`:`${Math.floor(n/60)} hr${n%60?' '+n%60:''}`,re
 const slotName=slot=>`${new Date(slot.slice(0,10)+'T12:00:00').toLocaleDateString('en-GB',{weekday:'long'})} ${slot.split(':')[1]}`;
 const mealAt=slot=>state.meals.find(m=>m.slot===slot),mealName=meal=>state.recipes.find(r=>r.id===meal?.recipe)?.name||meal?.name||'';
 // Leaves the calendar itself in place, so a finger that is already dragging keeps hold of its meal.
-function markMoving(){$('#meal-actions').hidden=!moving;$('#calendar').classList.toggle('moving-active',!!moving);for(const el of document.querySelectorAll('[data-slot]'))el.classList.toggle('moving',el.dataset.slot===moving);if(moving)$('#move-hint').textContent=`Tap where ${mealName(mealAt(moving))} should go`;}
+// Holding a meal offers Move and Delete first; choosing is true until one is picked.
+let choosing=false;
+function markMoving(){if(!moving)choosing=false;$('#meal-actions').hidden=!moving;$('#meal-actions').classList.toggle('choosing',choosing);$('#meal-move').hidden=$('#meal-delete').hidden=!choosing;$('#calendar').classList.toggle('moving-active',!!moving);for(const el of document.querySelectorAll('[data-slot]'))el.classList.toggle('moving',el.dataset.slot===moving);if(moving)$('#move-hint').textContent=choosing?mealName(mealAt(moving)):`Tap where ${mealName(mealAt(moving))} should go`;}
 function render(){
   const days=dates(),short=d=>d.toLocaleDateString('en-GB',{day:'numeric',month:'short'});$('#week-title').textContent=`${short(days[0])} to ${short(days[6])}`;$('#today').hidden=!offset;$('#week').classList.toggle('other-week',!!offset);
   $('#calendar').innerHTML=days.map(d=>{const date=localDate(d);return `<div class="day ${date===localDate(new Date())?'today':''}"><div class="date">${d.toLocaleDateString('en-GB',{weekday:'short'})}<b>${d.getDate()}</b></div>${['lunch','dinner'].map(type=>{const slot=date+':'+type,meal=state.meals.find(m=>m.slot===slot),r=state.recipes.find(r=>r.id===meal?.recipe),name=r?.name||meal?.name;return `<button class="slot ${meal?'filled':'empty'} ${r?.image?'photo':''}" data-slot="${slot}" aria-label="${esc(slotName(slot))}: ${meal?esc(name):'add a meal'}">${r?.image?`<img src="${esc(thumb(r.image))}" alt="" draggable="false" referrerpolicy="no-referrer">`:''}${meal?`<span><b>${esc(name)}</b>${r&&recipeMinutes(r)?`<em>${duration(recipeMinutes(r))}</em>`:''}</span>`:plus}</button>`;}).join('')}</div>`;}).join('');
@@ -59,7 +61,7 @@ function picker(slot){pickSlot=slot;const meal=mealAt(slot),r=state.recipes.find
   if(meal){$('#planned-name').textContent=[mealName(meal),r&&recipeMinutes(r)?duration(recipeMinutes(r)):'',r?amountLabel(r,meal.servings):''].filter(Boolean).join(', ');$('#planned-recipe').hidden=!r;}
   $('#quick-meal-name').value=meal&&!r?meal.name:'';$('#picker-query').value='';renderPicker();show('picker');}
 $('#planned-recipe').onclick=()=>{const meal=mealAt(pickSlot);pickSlot=null;$('#picker').close();if(meal?.recipe)openDetail(meal.recipe,meal.servings,meal.slot);};
-$('#planned-move').onclick=()=>{moving=pickSlot;$('#picker').close();markMoving();};
+$('#planned-move').onclick=()=>{moving=pickSlot;choosing=false;$('#picker').close();markMoving();};
 $('#planned-remove').onclick=()=>action(async()=>{state=await api('meal/remove',{slot:pickSlot});$('#picker').close();render();toast('Meal removed',state.undoToken);});
 $('#picker-query').oninput=renderPicker;
 let hold=null,suppress=false,drag=null;
@@ -69,7 +71,7 @@ document.addEventListener('pointermove',e=>{if(moving&&suppress)dragFeedback(e.c
 document.addEventListener('touchmove',e=>{if(moving&&suppress&&e.touches.length===1)dragFeedback(e.touches[0].clientX,e.touches[0].clientY);},{passive:true});
 for(const event of ['pointerup','touchend','pointercancel'])document.addEventListener(event,clearDragFeedback);
 $('#calendar').addEventListener('contextmenu',e=>{if(e.target.closest('[data-slot]'))e.preventDefault();});
-$('#calendar').addEventListener('pointerdown',e=>{const slot=e.target.closest('[data-slot]');if(!slot)return;suppress=false;const meal=state.meals.find(m=>m.slot===slot.dataset.slot);if(!meal)return;hold={x:e.clientX,y:e.clientY,timer:setTimeout(()=>{moving=slot.dataset.slot;suppress=true;navigator.vibrate?.(15);markMoving();},450)};});
+$('#calendar').addEventListener('pointerdown',e=>{const slot=e.target.closest('[data-slot]');if(!slot)return;suppress=false;const meal=state.meals.find(m=>m.slot===slot.dataset.slot);if(!meal)return;hold={x:e.clientX,y:e.clientY,timer:setTimeout(()=>{moving=slot.dataset.slot;choosing=true;suppress=true;navigator.vibrate?.(15);markMoving();},450)};});
 document.addEventListener('pointermove',e=>{if(hold&&(Math.abs(e.clientX-hold.x)>10||Math.abs(e.clientY-hold.y)>10)){clearTimeout(hold.timer);hold=null;}if(moving&&suppress)drag={x:e.clientX,y:e.clientY};});
 document.addEventListener('pointerup',()=>{if(hold)clearTimeout(hold.timer);hold=null;if(moving&&drag){const dest=document.elementFromPoint(drag.x,drag.y)?.closest('[data-slot]');if(dest&&dest.dataset.slot!==moving)moveTo(dest.dataset.slot);drag=null;}});
 document.addEventListener('pointercancel',()=>{if(hold)clearTimeout(hold.timer);hold=null;drag=null;});
@@ -81,6 +83,8 @@ $('#picker-list').onclick=e=>{const b=e.target.closest('[data-pick]');if(b)actio
 function editor(recipe={}){const f=$('#recipe-form');f.reset();for(const name of ['id','name','servings','prep','cook','instructions','image','source'])f.elements[name].value=recipe[name]??({servings:2,prep:0,cook:0}[name]??'');f.elements.ingredients.value=(recipe.ingredients??[]).join('\n');$('#editor-title').textContent=recipe.id?'Edit recipe':'New recipe';show('editor');}
 $('#quick-meal-form').onsubmit=e=>{e.preventDefault();action(async()=>{state=await api('meal',{slot:pickSlot,name:$('#quick-meal-name').value,servings:2});$('#picker').close();render();toast('Meal planned');});};
 $('#meal-cancel').onclick=()=>{moving=null;render();};
+$('#meal-move').onclick=()=>{choosing=false;markMoving();};
+$('#meal-delete').onclick=()=>action(async()=>{state=await api('meal/remove',{slot:moving});moving=null;render();toast('Meal deleted',state.undoToken);});
 $('#picker-search').onclick=()=>{pickerTransfer=true;$('#picker').close();tab('discover');toast(`Choose a recipe, then tap Add to ${slotName(pickSlot)}.`);};
 $('#recipe-form').onsubmit=e=>{e.preventDefault();action(async()=>{const body=Object.fromEntries(new FormData(e.target));const prior=state.recipes.find(r=>r.id===body.id);if(prior?.providerId)Object.assign(body,{providerId:prior.providerId,yieldUnverified:prior.yieldUnverified&&Number(body.servings)===prior.servings,servingsEstimated:prior.servingsEstimated&&Number(body.servings)===prior.servings});body.ingredients=body.ingredients.split('\n').filter(s=>s.trim());const recipe=await api('recipe',body);if(pickSlot){await api('meal',{slot:pickSlot,recipe:recipe.id,servings:recipe.yieldUnverified?1:usualPortions});pickSlot=null;}$('#editor').close();await refresh();toast('Recipe saved for both of you');});};
 $('#recipe-grid').onclick=e=>{const card=e.target.closest('[data-recipe]');if(card)openDetail(card.dataset.recipe);};
