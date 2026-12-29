@@ -179,3 +179,8 @@ dialog #toast{bottom:max(20px,var(--safe))}
 .meal-check{display:grid;grid-template-columns:22px minmax(0,1fr) 64px;gap:10px;align-items:center}.meal-check input[type=checkbox]{width:22px;height:22px;margin:0}
 .meal-check .shopping-portions{width:64px;min-height:44px;margin:0;padding:0 6px;text-align:center;appearance:textfield}.shopping-portions::-webkit-inner-spin-button{appearance:none}
 #home{--home-pad:calc(24px + var(--safe))}#home .home-save{bottom:calc(-1 * var(--home-pad));margin-bottom:calc(-1 * var(--home-pad));padding-bottom:max(18px,var(--safe))}
+
+.have{grid-column:2/-1;justify-self:start;min-height:44px;margin:0 0 8px;padding:0 16px;border:0;border-radius:22px;background:var(--blush);color:#7d251e;font-size:.88rem;font-weight:800}
+.have.offer{display:none}.offering .have.offer{display:block}.offering .shop-lines[open]~.offer{display:none}
+.shop-lines .have{background:var(--peach);color:var(--cocoa)}
+.shop-row.unchecked{opacity:1}.shop-row.unchecked>input:not([type=checkbox]){opacity:.5}

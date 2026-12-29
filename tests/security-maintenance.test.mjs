@@ -27,7 +27,7 @@ test('password protects the app and expired undo records are pruned on startup',
  assert.equal((await fetch(base+'/api/state',{headers})).status,200);
  // Every code and style address, including imports between files, carries the same release version.
  const read=async path=>(await fetch(base+path,{headers})).text(),page=await read('/'),version=page.match(/app\.js\?v=([a-f0-9]{12})"/)?.[1];assert.ok(version);
- const assets=[...page.matchAll(/(?:href|src)="([^"]+\.(?:css|js)[^"]*)"/g)].map(m=>m[1]);assert.equal(assets.length,4);assert.ok(assets.every(a=>a.endsWith('?v='+version)));
+ const assets=[...page.matchAll(/(?:href|src)="([^"]+\.(?:css|js)[^"]*)"/g)].map(m=>m[1]);assert.equal(assets.length,7);assert.equal((page.match(/<style>/g)??[]).length,3);assert.ok(!/<link rel="stylesheet" href="\w+\.css/.test(page));assert.ok(assets.every(a=>a.endsWith('?v='+version)));
  for(const file of ['/app.js','/cook-mode.js','/filter-picker.js','/steps.js'])for(const m of (await read(file)).matchAll(/from\s*['"]([^'"]+)['"]/g))assert.ok(m[1].endsWith('?v='+version),file+' imports '+m[1]);
  const worker=await fetch(base+'/sw.js',{headers});assert.equal(worker.headers.get('cache-control'),'no-store');assert.ok((await worker.text()).includes(`VERSION='${version}'`));
  const check=new DatabaseSync(join(data,'simmer.db'),{readOnly:true});

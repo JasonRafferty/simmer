@@ -34,7 +34,9 @@ if(old.length){db.exec('BEGIN IMMEDIATE');try{for(const r of old){const next=wit
 db.exec('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');
 // What is always in the cupboard, shared by both phones. Null until somebody has chosen.
 const atHome=()=>{const row=db.prepare("SELECT value FROM settings WHERE key='home'").get();return row?JSON.parse(row.value):null;};
-const state=()=>({home:atHome(),recipes:db.prepare('SELECT data FROM recipes ORDER BY rowid DESC').all().map(r=>{const recipe=JSON.parse(r.data);return recipe.providerId?britishRecipe(recipe):recipe;}),meals:db.prepare('SELECT slot,recipe,servings,name FROM meals').all()});
+// A plain list was chosen in Settings. One wrapped in {items} was only built up from the shopping list, a tap at a time.
+const homeState=()=>{const kept=atHome();return {home:Array.isArray(kept)?kept:kept?.items??[],homeChosen:Array.isArray(kept)};};
+const state=()=>({...homeState(),recipes:db.prepare('SELECT data FROM recipes ORDER BY rowid DESC').all().map(r=>{const recipe=JSON.parse(r.data);return recipe.providerId?britishRecipe(recipe):recipe;}),meals:db.prepare('SELECT slot,recipe,servings,name FROM meals').all()});
 db.exec('CREATE TABLE IF NOT EXISTS undos(id TEXT PRIMARY KEY,data TEXT NOT NULL)');
 const pruneUndos=()=>db.prepare("DELETE FROM undos WHERE CAST(json_extract(data,'$.expires') AS INTEGER) < ?").run(Date.now());
 pruneUndos();const undoCleanup=setInterval(pruneUndos,60*60*1000);undoCleanup.unref();
@@ -58,6 +60,17 @@ function preview(body,lists){
   // "Onion" tops up "Onions" already on the list. Something already ticked off in Tally is left alone.
   const open=new Map();for(const item of list?.items.filter(x=>!x.done)??[]){const id=homeKey(item.text);if(!open.has(id))open.set(id,item);}
   return [...rows].map(([id,i])=>{const existing=open.get(id);return {...i,qty:showAmount(i),existing:existing?{id:existing.id,qty:existing.qty??'',text:existing.text}:null,merged:existing?addAmounts(existing.qty,i):null,action:existing?'merge':'add'};});
+}
+// The page arrives with its styles and first content inside it, so opening Simmer takes fewer trips to the server. A first
+// visit also gets a set of ideas, made ahead of time; after that each phone keeps its own next set.
+let nextIdeas=null;
+const makeIdeas=()=>homeCatalogue(catalogue,randomUUID().slice(0,10));
+function firstIdeas(){const ideas=nextIdeas??makeIdeas();nextIdeas=null;setTimeout(()=>{try{nextIdeas??=makeIdeas();}catch{}},20).unref();return ideas;}
+async function page(req){
+  let html=versioned(await readFile(join(ROOT,'index.html'),'utf8'),'.html');
+  for(const [link,name]of [...html.matchAll(/<link rel="stylesheet" href="([\w-]+\.css)\?v=[^"]*">/g)]){const css=await readFile(join(ROOT,name),'utf8');html=html.replace(link,()=>`<style>${css}</style>`);}
+  const boot={state:state()};if(!/(?:^|;\s*)simmer-seen=1/.test(req.headers.cookie??''))boot.ideas=firstIdeas();
+  return html.replace('<!--boot-->',()=>`<script type="application/json" id="boot">${JSON.stringify(boot).replace(/</g,'\\u003c')}</script>`);
 }
 const server=createServer(async(req,res)=>{try{
   const url=new URL(req.url,'http://localhost');
@@ -111,9 +124,13 @@ const server=createServer(async(req,res)=>{try{
       db.prepare('INSERT INTO meals(slot,recipe,servings,name) VALUES(?,?,?,?) ON CONFLICT(slot) DO UPDATE SET recipe=excluded.recipe,servings=excluded.servings,name=excluded.name').run(body.slot,recipe,portions,name);return send(res,200,state());
     }
     if(url.pathname==='/api/home'&&req.method==='POST'){
-      if(!Array.isArray(body.items)||body.items.length>300)throw Error('Choose up to 300 ingredients.');
-      const items=[...new Set(body.items.map(x=>text(x,60)).filter(Boolean).map(homeName))];
-      db.prepare("INSERT INTO settings VALUES('home',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(items));return send(res,200,state());
+      const names=list=>[...new Set(list.map(x=>text(x,60)).filter(Boolean).map(homeName))],{home,homeChosen}=homeState();let items,chosen=homeChosen;
+      if(Array.isArray(body.items)){items=names(body.items);chosen=true;}
+      else if(text(body.add,60))items=names([...home,body.add]);
+      else if(text(body.remove,60))items=home.filter(x=>homeKey(x)!==homeKey(body.remove));
+      else throw Error('Choose an ingredient.');
+      if(items.length>300)throw Error('Choose up to 300 ingredients.');
+      db.prepare("INSERT INTO settings VALUES('home',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(chosen?items:{items}));return send(res,200,state());
     }
     if(url.pathname==='/api/meal/remove'&&req.method==='POST'){const meal=db.prepare('SELECT * FROM meals WHERE slot=?').get(text(body.slot));let undoToken;db.exec('BEGIN');try{if(meal)undoToken=recordUndo({meals:[meal]});db.prepare('DELETE FROM meals WHERE slot=?').run(text(body.slot));db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}return send(res,200,{...state(),undoToken});}
     if(url.pathname==='/api/recipe/portions'&&req.method==='POST'){const row=db.prepare('SELECT data FROM recipes WHERE id=?').get(text(body.id));if(!row)throw Error('Recipe no longer available.');const portions=Number(body.servings);if(!Number.isFinite(portions)||portions<1||portions>100)throw Error('Choose 1–100 original portions.');const r=JSON.parse(row.data);r.servings=portions;r.yieldUnverified=false;delete r.servingsEstimated;db.prepare('UPDATE recipes SET data=? WHERE id=?').run(JSON.stringify(r),r.id);return send(res,200,r);}
@@ -137,7 +154,7 @@ const server=createServer(async(req,res)=>{try{
   }
   if(req.method!=='GET')return send(res,405,{error:'Method not allowed'});
   const file=resolve(ROOT,'.'+decodeURIComponent(url.pathname==='/'?'/index.html':url.pathname));if(!file.startsWith(ROOT+'/'))return send(res,404,{error:'Not found'});
-  try{const type=extname(file),content=['.html','.js'].includes(type)?versioned(await readFile(file,'utf8'),type):await readFile(file);res.writeHead(200,{'Content-Type':({'.html':'text/html','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.png':'image/png'})[extname(file)]||'application/octet-stream','Cache-Control':file===join(ROOT,'sw.js')?'no-store':'no-cache','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});res.end(content);}catch{return send(res,404,{error:'Not found'});}
+  try{const type=extname(file),content=file===join(ROOT,'index.html')?await page(req):['.html','.js'].includes(type)?versioned(await readFile(file,'utf8'),type):await readFile(file);res.writeHead(200,{'Content-Type':({'.html':'text/html','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.png':'image/png'})[extname(file)]||'application/octet-stream','Cache-Control':file===join(ROOT,'sw.js')?'no-store':'no-cache','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});res.end(content);}catch{return send(res,404,{error:'Not found'});}
 }catch(e){send(res,e.status||400,{error:e.message||'Something went wrong.'});}});
 server.listen(PORT,HOST,()=>{console.log(`Simmer on http://${HOST}:${PORT}`);setImmediate(()=>catalogueFilters(catalogue));});
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>server.close(()=>{catalogue.close();db.close();process.exit(0);}));

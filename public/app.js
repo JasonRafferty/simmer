@@ -6,6 +6,9 @@ import {setupCookMode} from './cook-mode.js';
 const FILTERS=['category','cuisine','style','effort','time'];
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let state={recipes:[],meals:[]},offset=0,pickSlot=null,detailRecipe=null,detailServings=2,moving=null,shoppingMeals=[],shoppingRows=[],preview=null,requestId=null,busy=false;
+// What came with the page, so there is something to show before the first request.
+let boot={};try{boot=JSON.parse(document.getElementById('boot')?.textContent||'{}');}catch{}
+document.cookie='simmer-seen=1;path=/;max-age=31536000;samesite=lax'+(location.protocol==='https:'?';secure':'');
 const localDate=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 function dates(){const d=new Date();d.setHours(12,0,0,0);d.setDate(d.getDate()-((d.getDay()+6)%7)+offset*7);return Array.from({length:7},(_,i)=>{const day=new Date(d);day.setDate(d.getDate()+i);return day;});}
 // An open pop-up covers the rest of the page and blocks taps on it, so messages are shown inside the top one.
@@ -25,9 +28,9 @@ function toast(s,undoToken){placeToast();$('#toast').replaceChildren(document.cr
 async function api(path,body){let r;try{r=await fetch('/api/'+path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});}catch{throw Error(navigator.onLine===false?'You’re offline. Connect to the internet and try again.':'Can’t reach Simmer. Check your connection and try again.');}
   const data=await r.json().catch(()=>{if(r.ok)throw Error('Something went wrong. Try again in a moment.');return {};});if(!r.ok){const e=Error(data.error||'Something went wrong.');e.status=r.status;throw e;}return data;}
 let shownState='';
-async function refresh(){try{const next=await api('state'),current=JSON.stringify([next.recipes,next.meals,localDate(new Date())]);
+async function refresh(){try{const next=await api('state'),sum=x=>JSON.stringify([x.recipes,x.meals,x.home,x.homeChosen,localDate(new Date())]),current=sum(next);
   // Nothing new since the last check: leave the page alone. Compare with what is on screen, including our own edits.
-  if(current!==shownState||current!==JSON.stringify([state.recipes,state.meals,localDate(new Date())])){state=next;shownState=current;render();}$('#sync').textContent='Shared with Jason & Wah';}catch{$('#sync').textContent='Can’t connect · try again';}}
+  if(current!==shownState||current!==sum(state)){state=next;shownState=current;render();}$('#sync').textContent='Shared with Jason & Wah';}catch{$('#sync').textContent='Can’t connect · try again';}}
 async function action(fn){if(busy)return;busy=true;try{await fn();}catch(e){toast(e.message);}finally{busy=false;}}
 let usualPortions=2;try{const stored=Number(localStorage.getItem('simmer-usual-portions'));if(Number.isInteger(stored)&&stored>=1&&stored<=20)usualPortions=stored;}catch{}
 function show(id){const d=$('#'+id);d.showModal();d.querySelector('h2')?.setAttribute('tabindex','-1');d.querySelector('h2')?.focus({preventScroll:true});}
@@ -258,7 +261,7 @@ function mixCravings(keepList=false){craving=-1;
   const fresh=order.filter(i=>!last.includes(CRAVINGS[i][0])),lead=fresh.slice(0,3),mixed=[...lead,...order.filter(i=>!lead.includes(i))];
   try{localStorage.setItem('simmer-last-plates',JSON.stringify(lead.map(i=>CRAVINGS[i][0])));}catch{}
   const row=$('#cravings');row.append(...mixed.map(i=>row.querySelector(`[data-craving="${i}"]`)));row.scrollLeft=0;
-  const visit=++visits;home=takeIdeas();
+  const visit=++visits;home=takeIdeas()??boot.ideas??null;delete boot.ideas;
   if(!home){for(const el of [$('#craving-shelf'),$('#quick-shelf')])el.classList.add('loading');pickCraving(-1);return fetchIdeas().then(ideas=>{if(visit!==visits)return;home=ideas;showVisit(keepList);},()=>{if(visit!==visits)return;for(const el of [$('#craving-shelf'),$('#quick-shelf')]){el.classList.remove('loading');el.innerHTML=shelfFailed;}if(!keepList&&!$('#discover').classList.contains('results'))$('#discover-status').textContent='';});}
   showVisit(keepList);
 }
@@ -282,14 +285,16 @@ $('#shop-week').onclick=()=>action(async()=>{const week=new Set(dates().map(loca
 let shoppingOverrides=new Map();
 async function openShopping(meals,name){shoppingMeals=meals;shoppingOverrides=new Map();requestId=crypto.randomUUID();$('#new-list-name').value=name;$('#send-preview').hidden=true;$('#confirm-send').hidden=true;$('#tally-list').innerHTML='<option value="">Create a new shared list</option>';$('#new-list-label').hidden=false;renderMealSelection();buildShopping();show('shopping');try{const lists=await api('tally/lists');$('#tally-list').innerHTML+='<optgroup label="Existing shared shopping lists">'+lists.map(l=>`<option value="${l.id}">${esc(l.name)}</option>`).join('')+'</optgroup>';}catch(e){toast(e.message);}}
 function renderMealSelection(){$('#meal-selection').innerHTML=shoppingMeals.map((m,i)=>`<label class="meal-check"><input type="checkbox" data-meal="${i}" ${m.selected?'checked':''}><span>${esc(m.label)}</span><input class="shopping-portions" type="number" min="1" max="100" value="${m.servings}" data-meal-portions="${i}" aria-label="${state.recipes.find(r=>r.id===m.recipe)?.yieldUnverified?'Original recipe multiplier':'Portions'} for ${esc(m.label)}"></label>`).join('');}
-function buildShopping(){shoppingRows=shoppingList(shoppingMeals.filter(m=>m.selected).flatMap(m=>{const r=state.recipes.find(r=>r.id===m.recipe);return r?scaled(r.ingredients,recipeBaseServings(r),m.servings):[];}),{home:state.home,overrides:shoppingOverrides});renderShopping();invalidate();}
-function renderShopping(){let last;$('#shopping-ingredients').innerHTML=shoppingRows.map((i,n)=>{const amount=showAmount(i),head=i.aisle===last?'':`<h3>${i.aisle==='home'&&state.home?'Already at home':sections.find(s=>s[0]===i.aisle)[1]}</h3>`;last=i.aisle;
-  return `${head}<div class="shop-row ${i.selected?'':'unchecked'}"><input type="checkbox" data-include="${n}" ${i.selected?'checked':''} aria-label="Include ${esc(i.name)}"><input class="ingredient-name" data-name="${n}" value="${esc(i.name)}" maxlength="180" aria-label="Ingredient name"><input class="amount" data-amount="${n}" value="${esc(amount)}" maxlength="40" aria-label="Amount of ${esc(i.name)}" placeholder="Any"><details class="shop-lines"><summary aria-label="What the recipes ask for: ${esc(i.name)}"></summary><ul>${i.from.map(line=>`<li>${esc(line)}</li>`).join('')}</ul></details></div>`;}).join('')||'<p class="hint">Tick a meal above to see what you need.</p>';
+function buildShopping(){shoppingRows=shoppingList(shoppingMeals.filter(m=>m.selected).flatMap(m=>{const r=state.recipes.find(r=>r.id===m.recipe);return r?scaled(r.ingredients,recipeBaseServings(r),m.servings):[];}),{home:state.home,assume:!state.homeChosen,overrides:shoppingOverrides});renderShopping();invalidate();}
+function renderShopping(){let last;$('#shopping-ingredients').innerHTML=shoppingRows.map((i,n)=>{const amount=showAmount(i),head=i.aisle===last?'':`<h3>${i.aisle==='home'&&state.homeChosen?'Already at home':sections.find(s=>s[0]===i.aisle)[1]}</h3>`;last=i.aisle;
+  return `${head}<div class="shop-row ${i.selected?'':'unchecked'}"><input type="checkbox" data-include="${n}" ${i.selected?'checked':''} aria-label="Include ${esc(i.name)}"><input class="ingredient-name" data-name="${n}" value="${esc(i.name)}" maxlength="180" aria-label="Ingredient name"><input class="amount" data-amount="${n}" value="${esc(amount)}" maxlength="40" aria-label="Amount of ${esc(i.name)}" placeholder="Any"><details class="shop-lines"><summary aria-label="What the recipes ask for: ${esc(i.name)}"></summary><ul>${i.from.map(line=>`<li>${esc(line)}</li>`).join('')}</ul><button type="button" class="have" data-have="${n}">${i.kept?'Take off our home list':'We always have this'}</button></details><button type="button" class="have offer" data-have="${n}">We always have this</button></div>`;}).join('')||'<p class="hint">Tick a meal above to see what you need.</p>';
   $('#shop-count').textContent=`${shoppingRows.filter(i=>i.selected).length} to buy`;}
+// One tap moves something to the list of what is always at home, for both phones.
+$('#shopping-ingredients').addEventListener('click',e=>{const row=shoppingRows[e.target.closest('[data-have]')?.dataset.have];if(!row)return;action(async()=>{const name=row.name;state=await api('home',{[row.kept?'remove':'add']:name});delete shoppingOverrides.get(row.identity)?.selected;render();buildShopping();toast(row.kept?`${name} is off your home list`:`${name} added to what we have at home`);});});
 function invalidate(){preview=null;$('#send-preview').hidden=true;$('#confirm-send').hidden=true;}
 $('#meal-selection').onchange=e=>{if(e.target.dataset.meal!==undefined)shoppingMeals[Number(e.target.dataset.meal)].selected=e.target.checked;if(e.target.dataset.mealPortions!==undefined){const m=shoppingMeals[Number(e.target.dataset.mealPortions)],n=Number(e.target.value);if(n<1||n>100||!Number.isFinite(n)){e.target.value=m.servings;return toast('Choose a value from 1–100.');}m.servings=n;}buildShopping();};
 $('#shopping-ingredients').oninput=e=>{const d=e.target.dataset;const index=Number(d.include??d.name??d.amount);const row=shoppingRows[index];if(!row)return;const edit=shoppingOverrides.get(row.identity)??{};
-  if(d.include!==undefined){row.selected=edit.selected=e.target.checked;e.target.closest('.shop-row').classList.toggle('unchecked',!e.target.checked);$('#shop-count').textContent=`${shoppingRows.filter(i=>i.selected).length} to buy`;}
+  if(d.include!==undefined){row.selected=edit.selected=e.target.checked;e.target.closest('.shop-row').classList.toggle('unchecked',!e.target.checked);e.target.closest('.shop-row').classList.toggle('offering',!e.target.checked&&row.aisle!=='home'&&!row.kept);$('#shop-count').textContent=`${shoppingRows.filter(i=>i.selected).length} to buy`;}
   if(d.name!==undefined)row.name=edit.name=e.target.value;
   if(d.amount!==undefined){const read=readAmount(e.target.value);e.target.setCustomValidity(/^(?:-|0+(?:\.0+)?(?:\s|$))/.test(e.target.value.trim())?'Use an amount above zero, or leave it empty.':'');Object.assign(row,read);Object.assign(edit,read);}
   shoppingOverrides.set(row.identity,edit);invalidate();};
@@ -351,4 +356,5 @@ $('#refresh').onclick=async()=>{
 let refreshed=null;try{refreshed=JSON.parse(sessionStorage.getItem('simmer-refreshed')||'null');sessionStorage.removeItem('simmer-refreshed');}catch{}
 if(refreshed){offset=refreshed.week??0;if(refreshed.tab&&refreshed.tab!=='discover'){tab(refreshed.tab);discoverScroll=savedDiscovery?.scroll??0;}$('#refresh').classList.add('done');setTimeout(()=>$('#refresh').classList.remove('done'),1600);}
 if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));
+if(boot.state){state=boot.state;render();}
 await refresh();if(refreshed&&currentTab!=='discover')requestAnimationFrame(()=>scrollTo({top:refreshed.scroll??0,behavior:'instant'}));setInterval(()=>{if(!document.hidden&&!document.querySelector('dialog[open]')&&!moving&&!hold)refresh();},7000);

@@ -23,11 +23,14 @@ test('fruit, eggs, split lines and things that are not shopping',()=>{
  assert.equal(only('Juice of 3 limes'),'Limes 3');assert.equal(only('3 egg yolks'),'Eggs 3');
  assert.deepEqual(list(['Kosher salt and freshly ground black pepper']),['Salt','Black pepper']);
  assert.deepEqual(list(['2 cups water','Ice cubes','Special equipment: a spice mill']),[]);
- assert.deepEqual(list(['Pickled ginger, sliced avocado, and lime wedges (for serving)']).sort(),['Avocado 1','Lime 1','Pickled ginger'].sort());
+ assert.deepEqual(list(['Pickled ginger, sliced avocado, and lime wedges (for serving)']).sort(),['Avocado 1','Lime 1','Pickled ginger 1 jar'].sort());
  assert.equal(only('1 cup cherry or diced tomatoes').includes('Cherries'),false);
 });
+test('more things are recognised',()=>{
+ for(const [line,want]of [['1 lb beef brisket, trimmed','Beef brisket 460 g'],['1/2 cup guacamole, for the top','Guacamole 1 pot'],['2 tbsp gochujang','Gochujang 1 jar'],['3 dried ancho chiles, stemmed','Dried chillies 1 pack'],['1 sheet frozen puff pastry, thawed','Puff pastry 1 pack'],['1 head of radicchio','Radicchio 1']])assert.equal(only(line),want);
+});
 test('names that are not clear keep their own wording',()=>{
- assert.equal(only('200 g vegan butter'),'Vegan butter 200 g');assert.match(only('1 cup butter cookies, crushed'),/^Butter cookies/);
+ assert.equal(only('200 g vegan custard'),'Vegan custard 200 g');assert.match(only('1 cup butter cookies, crushed'),/^Butter cookies/);
  assert.match(only('2 lemongrass-scented candles'),/candles/);
 });
 test('the cupboard is unticked until somebody says what is at home',()=>{
@@ -37,6 +40,9 @@ test('the cupboard is unticked until somebody says what is at home',()=>{
  const row=shoppingList(['2 onions'])[0];assert.equal(shoppingList(['5 onions'],{overrides:new Map([[row.identity,{selected:false,name:'Big onions'}]])})[0].name,'Big onions');
  for(const n of homeChoices.flatMap(g=>g[1]))assert.equal(toBuy('1 '+n).length>0,true,n);
  assert.equal(homeName('minced garlic'),'Garlic');
+ // Built up from the shopping list: the rest of the cupboard still starts unticked.
+ assert.deepEqual(ticked({home:['Onion'],assume:true}),[]);
+ assert.deepEqual(shoppingList(['1 onion','1 tsp cumin'],{home:['Onion'],assume:true}).map(r=>r.kept),[true,false]);
 });
 test('amounts read, show and add up in Tally',()=>{
  assert.equal(showAmount(readAmount('2 bulbs')),'2 bulbs');assert.equal(showAmount(readAmount('a handful')),'a handful');
