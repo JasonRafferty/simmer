@@ -28,3 +28,10 @@ test('password protects the app and expired undo records are pruned on startup',
  const check=new DatabaseSync(join(data,'simmer.db'),{readOnly:true});
  assert.deepEqual(check.prepare('SELECT id FROM undos ORDER BY id').all().map(row=>row.id),['active']);check.close();
 });
+
+test('a reachable address needs a password unless running open is chosen explicitly',async t=>{
+ const data=await mkdtemp(join(tmpdir(),'simmer-open-'));const children=[];
+ t.after(async()=>{for(const child of children)if(child.exitCode===null){const done=new Promise(resolve=>child.once('exit',resolve));child.kill();await done;}await rm(data,{recursive:true,force:true});});
+ const start=extra=>new Promise((resolve,reject)=>{const child=spawn(process.execPath,['server.js'],{cwd:new URL('..',import.meta.url),env:{...process.env,HOST:'0.0.0.0',PORT:'0',DATA_DIR:data,SIMMER_PASSWORD:'',ALLOW_NO_PASSWORD:'',...extra},stdio:['ignore','pipe','ignore']});children.push(child);const timer=setTimeout(()=>reject(Error('Startup timeout')),10000),finish=result=>{clearTimeout(timer);resolve(result);};child.stdout.on('data',chunk=>{if(String(chunk).includes('Simmer on'))finish('started');});child.once('exit',()=>finish('refused'));});
+ assert.equal(await start({}),'refused');assert.equal(await start({ALLOW_NO_PASSWORD:'1'}),'started');
+});

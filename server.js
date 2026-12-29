@@ -9,7 +9,8 @@ import {openCatalogue,configureCatalogue,searchCataloguePage,surpriseCatalogue,p
 import {manualClassification,classificationChanges,applyClassificationChanges} from './lib/manual-classification.js';
 import {estimateMinutes} from './lib/catalogue-index.js';
 const PORT=Number(process.env.PORT||4195),HOST=process.env.HOST||'127.0.0.1',PASSWORD=process.env.SIMMER_PASSWORD||'',DATA=resolve(process.env.DATA_DIR||'data'),ROOT=resolve('public');
-if(!['127.0.0.1','::1','localhost'].includes(HOST)&&!PASSWORD)throw Error('SIMMER_PASSWORD is required when HOST allows remote connections.');
+// Running without a password on a reachable address has to be a deliberate choice.
+if(!['127.0.0.1','::1','localhost'].includes(HOST)&&!PASSWORD&&process.env.ALLOW_NO_PASSWORD!=='1')throw Error('Set SIMMER_PASSWORD, or ALLOW_NO_PASSWORD=1 to let anyone who can reach Simmer use it.');
 const expectedAuth=Buffer.from('Basic '+Buffer.from('simmer:'+PASSWORD).toString('base64'));
 const authorized=req=>{if(!PASSWORD)return true;const provided=Buffer.from(req.headers.authorization||'');return provided.length===expectedAuth.length&&timingSafeEqual(provided,expectedAuth);};
 await mkdir(DATA,{recursive:true});const catalogue=openCatalogue(DATA);

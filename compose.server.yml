@@ -6,7 +6,8 @@ services:
     environment:
       TALLY_URL: http://tally:80
       HOST: 0.0.0.0
-      SIMMER_PASSWORD: ${SIMMER_PASSWORD:?Set SIMMER_PASSWORD before deploying Simmer}
+      SIMMER_PASSWORD: ${SIMMER_PASSWORD:-}
+      ALLOW_NO_PASSWORD: "1"
     volumes:
       - simmer-data:/data
     networks:
