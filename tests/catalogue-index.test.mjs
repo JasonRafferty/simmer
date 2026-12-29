@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildIndex,searchIndex,indexFacets,surpriseIndex,pantryIndex,estimateMinutes,suggestWord} from '../lib/catalogue-index.js';
+import {isMainCourse,buildIndex,searchIndex,indexFacets,surpriseIndex,pantryIndex,estimateMinutes,suggestWord} from '../lib/catalogue-index.js';
 
 const recipe=(id,name,tags={},extra={})=>({id,data:JSON.stringify({providerId:id,name,image:'/x.jpg',categories:['Chicken'],cuisines:['Thai'],styles:['Curries'],ingredients:['500g chicken','1 tbsp oil'],instructions:'',...tags,...extra})});
 
@@ -83,4 +83,12 @@ test('whole words win over words that merely start the same, while part-words st
  const index=buildIndex([...Array.from({length:20},(_,i)=>recipe('p'+i,'Pea soup '+i)),recipe('nut','Peanut stew'),recipe('pear','Pear tart')]);
  assert.equal(searchIndex(index,'peas').total,20);assert.equal(indexFacets(index,{},'peas').counts.cuisines.Thai,20);
  assert.deepEqual(searchIndex(index,'peanu').recipes.map(r=>r.providerId),['nut']);
+});
+
+test('ideas shelves show main courses, not soups, salads, breakfasts, sides or sweet things',()=>{
+ const is=(name,styles,ingredients=['1 onion','2 tomatoes','1 tbsp oil','salt'])=>isMainCourse({name,styles:[].concat(styles),ingredients});
+ for(const [name,style,ingredients]of [['Roast Chicken with Potato Salad','Roasts & baked dishes'],['Pasta alla Norma','Pasta dishes'],['Cauliflower and Chickpea Curry','Curries'],['Crab Cakes','Meat & fish mains'],['Cassoulet','Stews',['500g pork shoulder']],['Vegan Margherita Pizza','Pizza'],['Fish pie','Pies & pastry']])assert.equal(is(name,style,ingredients),true,name);
+ for(const [name,style,ingredients]of [['Tomato and Crab Soup','Soups'],['Lobster Salad','Salads'],['Salad Ramen',['Salads','Noodles']],['Ham and Eggs',['Breakfast & brunch','Egg dishes']],['Smashed Roasted Potatoes','Roasts & baked dishes'],['Twice-Baked Sweet Potatoes with Bacon','Roasts & baked dishes',['4 slices ham']],['Grilled Peaches with White Chocolate','Grilled & BBQ'],['Red Curry Peanut Sauce','Curries'],['Potato Gratin','Roasts & baked dishes',['1 cup chicken broth']],['Whole Wheat Sandwich Bread','Sandwiches & burgers'],['Chicken Wings',['Meat & fish mains','Snacks & starters']]])assert.equal(is(name,style,ingredients),false,name);
+ const index=buildIndex([['a','Beef Stew','Stews'],['b','Tomato Soup','Soups']].map(([id,name,style])=>({id,data:JSON.stringify({providerId:id,name,styles:[style],ingredients:['1 onion']})})));
+ assert.deepEqual(searchIndex(index,'',{},{mains:true}).recipes.map(r=>r.providerId),['a']);assert.equal(searchIndex(index,'').total,2);
 });

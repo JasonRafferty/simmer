@@ -68,7 +68,7 @@ const server=createServer(async(req,res)=>{try{
     if(url.pathname==='/api/health'&&req.method==='GET')return send(res,200,{ok:true,recipes:catalogueStatus(catalogue).ready});
     if(url.pathname==='/api/discover'&&req.method==='GET'){
       const filters=filtersFrom(url.searchParams),offset=Math.max(0,Math.min(100000,Number(url.searchParams.get('offset'))||0)),seed=text(url.searchParams.get('seed'),40)||randomUUID(),query=text(url.searchParams.get('q'),80);
-      const page=searchCataloguePage(catalogue,query,filters,{offset,limit:48,seed});
+      const page=searchCataloguePage(catalogue,query,filters,{offset,limit:48,seed,mains:url.searchParams.get('mains')==='1'});
       return send(res,200,{...page,seed,filters:offset?undefined:catalogueFilters(catalogue,filters,page.corrected??query),catalogueReady:catalogueStatus(catalogue).ready,version:'filters-v4'});
     }
     if(url.pathname==='/api/discover/filters'&&req.method==='GET')return send(res,200,catalogueFilters(catalogue));

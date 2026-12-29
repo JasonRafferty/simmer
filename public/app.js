@@ -205,16 +205,16 @@ $('#clear-search').onclick=()=>{for(const key of FILTERS)setFilterValues($('#dis
 const CRAVINGS=[['Curries','Curries','f09ac41a8137f766be494acaf4afb926f771c4ff161f42c72c9aa751affdff65'],['Pasta','Pasta dishes','f3ba3417ebbcf559e803c9759f6edc06f3fbad896262d95124514a7461a9648e'],['Roasts','Roasts & baked dishes','3c3108f173842498bc8cf065d639e63f2d6e7a17baeffaf2da0172f19bdd027d'],['Rice','Rice dishes','23d25506207f13961c7fa8bdca175694bbdb6a9a5e90eb682726638dc05f8fd8'],['Tacos','Wraps & tacos','70d111e0fe0f3a6a62a9e8a80b17829e7fee3b423892529f4c3de222117fd67d'],['Burgers','Sandwiches & burgers','9dc4fc273d6e50eb803fafce7030871c85fc133fcb89fc4c213a387eaa4ccbc6'],['Noodles','Noodles','f27b672d9dde5ebdc5b1f7e2b3ca65043b72adb2951e35efe3eb88dd5abb797e'],['Stir-fries','Stir-fries','c3dbf15d475ef63837dab480c3d75c5a4286bd95740ab28ddad845d2d96290d8'],['Stews','Stews','9e1caf18ecda65c760c235dc5d23b63b746f1d5b1ba6564744f67c32335a2f35'],['Soups','Soups','20c8a3ae156694614975114a65f342f7fb2173938f9ae8681b74cff0d2206e51'],['Salads','Salads','44c5c205fb893261af93ecbab6d7c4f54acbcd1f03aaf58c14c438ca903043ac'],['Pizza','Pizza','92e5aacecbf8d32518e3fb39ff63cb28e2ee0924484f5c5afa665da4e73a98a9']];
 let craving=-1,shelfSeed='';
 $('#cravings').innerHTML=CRAVINGS.map(([label,,photo],i)=>`<button type="button" class="plate" data-craving="${i}"><img src="/catalogue-images/${photo}.jpg" alt=""><b>${label}</b></button>`).join('');
-async function fillShelf(el,filters){
-  const wanted=el.wanted=JSON.stringify(filters);el.classList.add('loading');
-  try{const {recipes}=await api('discover?'+searchParams('',{seed:shelfSeed},filters));if(el.wanted!==wanted)return;
+async function fillShelf(el,filters,mains){
+  const wanted=el.wanted=JSON.stringify([filters,shelfSeed]);el.classList.add('loading');
+  try{const {recipes}=await api('discover?'+searchParams('',{seed:shelfSeed,...mains&&{mains:'1'}},filters));if(el.wanted!==wanted)return;
     el.innerHTML=recipes.filter(r=>!failedPhotos.has(r.providerId)).slice(0,10).map(r=>`<button type="button" class="shelf-card" data-discover="${r.providerId}" data-card="${r.providerId}"><img src="${esc(r.image)}" alt="" loading="lazy" referrerpolicy="no-referrer"><span><b>${esc(r.name)}</b><small>${esc(facts(r))}</small></span></button>`).join('')||'<p class="hint">Nothing here yet.</p>';el.scrollLeft=0;
   }catch{if(el.wanted===wanted)el.innerHTML='<p class="hint">These couldn’t load. Tap refresh to try again.</p>';}finally{if(el.wanted===wanted)el.classList.remove('loading');}
 }
-// Nothing is picked to begin with: the first shelf is a mix of new dishes until a plate is tapped. Tapping it again goes back.
+// Nothing is picked to begin with: the first shelf is a mix of main courses until a plate is tapped. Tapping it again goes back.
 function pickCraving(i){
   craving=i;const [label,style]=CRAVINGS[i]??['New dishes'];for(const b of document.querySelectorAll('[data-craving]'))b.setAttribute('aria-pressed',String(Number(b.dataset.craving)===i));
-  $('#craving-title').textContent=label;$('#craving-all').hidden=i<0;$('#craving-all').setAttribute('aria-label','See all '+label.toLowerCase());fillShelf($('#craving-shelf'),{style:style?[style]:CRAVINGS.map(([,s])=>s)});
+  $('#craving-title').textContent=label;$('#craving-all').hidden=i<0;$('#craving-all').setAttribute('aria-label','See all '+label.toLowerCase());fillShelf($('#craving-shelf'),style?{style:[style]}:{},!style);
 }
 $('#cravings').onclick=e=>{const b=e.target.closest('[data-craving]');if(b)pickCraving(Number(b.dataset.craving)===craving?-1:Number(b.dataset.craving));};
 // A new mix every visit: the three plates that led last time never lead again straight away, and both shelves get new recipes.
@@ -224,7 +224,7 @@ function mixCravings(){
   const fresh=order.filter(i=>!last.includes(CRAVINGS[i][0])),lead=fresh.slice(0,3),mixed=[...lead,...order.filter(i=>!lead.includes(i))];
   try{localStorage.setItem('simmer-last-plates',JSON.stringify(lead.map(i=>CRAVINGS[i][0])));}catch{}
   const row=$('#cravings');row.append(...mixed.map(i=>row.querySelector(`[data-craving="${i}"]`)));row.scrollLeft=0;
-  shelfSeed=Math.random().toString(36).slice(2,12);pickCraving(-1);fillShelf($('#quick-shelf'),{time:['30'],style:CRAVINGS.map(([,style])=>style)});
+  shelfSeed=Math.random().toString(36).slice(2,12);pickCraving(-1);fillShelf($('#quick-shelf'),{time:['30']},true);
 }
 mixCravings();
 // Phones often reopen the app without reloading it, so coming back after a while counts as a new visit.
