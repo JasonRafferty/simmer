@@ -1,8 +1,8 @@
 import {createServer} from 'node:http';
 import {DatabaseSync} from 'node:sqlite';
-import {mkdir,readFile} from 'node:fs/promises';
+import {mkdir,readFile,readdir} from 'node:fs/promises';
 import {resolve,extname,join} from 'node:path';
-import {randomUUID,timingSafeEqual} from 'node:crypto';
+import {createHash,randomUUID,timingSafeEqual} from 'node:crypto';
 import {fetchRecipePage,extractRecipe} from './lib/import.js';
 import {combineShopping,shoppingKey,key,quantity,mergeQuantity} from './lib/ingredients.js';
 import {openCatalogue,configureCatalogue,searchCataloguePage,surpriseCatalogue,pantryCatalogue,getCatalogueRecipe,catalogueStatus,catalogueFilters,catalogueIdeas,localImageExists,removeCatalogueRecipe} from './lib/catalogue.js';
@@ -16,6 +16,12 @@ const authorized=req=>{if(!PASSWORD)return true;const provided=Buffer.from(req.h
 await mkdir(DATA,{recursive:true});const catalogue=openCatalogue(DATA);
 // Reviewed tags only replace placeholders, so applying them on every start is safe and survives retagging.
 {const manual=manualClassification(),changes=classificationChanges(catalogue,manual);if(changes.length){const backup=join(DATA,'catalogue-before-manual-classification-'+Date.now()+'.db');catalogue.prepare('VACUUM INTO ?').run(backup);applyClassificationChanges(catalogue,changes);console.log(`Applied reviewed tags to ${changes.length} catalogue recipes (backup: ${backup})`);}configureCatalogue(catalogue,{hidden:new Set(manual.hidden),hasImage:image=>localImageExists(DATA,image)});}
+// Cloudflare lets browsers keep code and style files for hours. Every address carries a version made from the files
+// themselves, so a page can never be paired with files from another release.
+const shared={'/ingredients.js':'lib/ingredients.js','/steps.js':'lib/steps.js'};
+const versionHash=createHash('sha256');for(const file of [...(await readdir(ROOT)).filter(name=>/\.(?:html|css|js)$/.test(name)).sort().map(name=>join(ROOT,name)),...Object.values(shared)])versionHash.update(await readFile(file));
+const VERSION=versionHash.digest('hex').slice(0,12);
+const versioned=(source,type)=>type==='.html'?source.replace(/((?:href|src)="[\w./-]+\.(?:css|js))"/g,`$1?v=${VERSION}"`):type==='.js'?source.replace(/(from\s*'[\w./-]+\.js)'/g,`$1?v=${VERSION}'`).replace("const VERSION='dev'",`const VERSION='${VERSION}'`):source;
 const filterKeys=['category','cuisine','style','effort','time'],filtersFrom=params=>Object.fromEntries(filterKeys.map(key=>[key,params.getAll(key).filter(Boolean).slice(0,40)]));
 await mkdir(DATA,{recursive:true});const db=new DatabaseSync(join(DATA,'simmer.db'));db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS recipes(id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS meals(slot TEXT PRIMARY KEY, recipe TEXT NOT NULL, servings REAL NOT NULL); CREATE TABLE IF NOT EXISTS sends(id TEXT PRIMARY KEY, data TEXT NOT NULL);');
 if(!db.prepare('PRAGMA table_info(meals)').all().some(c=>c.name==='name'))db.exec("ALTER TABLE meals ADD COLUMN name TEXT NOT NULL DEFAULT ''");
@@ -53,8 +59,7 @@ const server=createServer(async(req,res)=>{try{
     if(!localImageExists(DATA,url.pathname))return send(res,404,{error:'Photo not found'});
     const file=join(DATA,url.pathname.slice(1));res.writeHead(200,{'Content-Type':{'.jpg':'image/jpeg','.png':'image/png','.webp':'image/webp'}[extname(file)],'Cache-Control':'public,max-age=31536000,immutable','X-Content-Type-Options':'nosniff'});return res.end(await readFile(file));
   }
-  if(url.pathname==='/ingredients.js'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-cache'});return res.end(await readFile('lib/ingredients.js'));}
-  if(url.pathname==='/steps.js'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-cache'});return res.end(await readFile('lib/steps.js'));}
+  if(shared[url.pathname]&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-cache'});return res.end(versioned(await readFile(shared[url.pathname],'utf8'),'.js'));}
   if(url.pathname.startsWith('/api/')){
     if(req.method==='POST'&&req.headers.origin&&req.headers.origin!==`http://${req.headers.host}`&&req.headers.origin!==`https://${req.headers.host}`)return send(res,403,{error:'Cross-origin writes are not allowed.'});
     let body={};if(req.method==='POST'){let raw='';for await(const part of req){raw+=part;if(raw.length>500000)return send(res,413,{error:'Request too large'});}body=JSON.parse(raw||'{}');}
@@ -113,7 +118,7 @@ const server=createServer(async(req,res)=>{try{
   }
   if(req.method!=='GET')return send(res,405,{error:'Method not allowed'});
   const file=resolve(ROOT,'.'+decodeURIComponent(url.pathname==='/'?'/index.html':url.pathname));if(!file.startsWith(ROOT+'/'))return send(res,404,{error:'Not found'});
-  try{const content=await readFile(file);res.writeHead(200,{'Content-Type':({'.html':'text/html','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.png':'image/png'})[extname(file)]||'application/octet-stream','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});res.end(content);}catch{return send(res,404,{error:'Not found'});}
+  try{const type=extname(file),content=['.html','.js'].includes(type)?versioned(await readFile(file,'utf8'),type):await readFile(file);res.writeHead(200,{'Content-Type':({'.html':'text/html','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.png':'image/png'})[extname(file)]||'application/octet-stream','Cache-Control':file===join(ROOT,'sw.js')?'no-store':'no-cache','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});res.end(content);}catch{return send(res,404,{error:'Not found'});}
 }catch(e){send(res,e.status||400,{error:e.message||'Something went wrong.'});}});
 server.listen(PORT,HOST,()=>{console.log(`Simmer on http://${HOST}:${PORT}`);setImmediate(()=>catalogueFilters(catalogue));});
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>server.close(()=>{catalogue.close();db.close();process.exit(0);}));
