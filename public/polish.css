@@ -184,3 +184,14 @@ dialog #toast{bottom:max(20px,var(--safe))}
 .have.offer{display:none}.offering .have.offer{display:block}.offering .shop-lines[open]~.offer{display:none}
 .shop-lines .have{background:var(--peach);color:var(--cocoa)}
 .shop-row.unchecked{opacity:1}.shop-row.unchecked>input:not([type=checkbox]){opacity:.5}
+
+/* a recipe is a whole page, not a pop-up */
+#detail{--side:max(18px,calc(50% - 360px));width:100%;max-width:none;height:100dvh;max-height:none;margin:0;padding:0 var(--side) calc(28px + var(--safe));border-radius:0;background:var(--bg);box-shadow:none;overscroll-behavior:contain;animation:page .2s ease-out}
+#detail::backdrop{background:var(--bg)}
+@keyframes page{from{transform:translateX(28px);opacity:0}}
+@media(prefers-reduced-motion:reduce){#detail{animation:none}}
+.page-back{position:sticky;z-index:2;top:max(12px,env(safe-area-inset-top,0px));display:grid;place-items:center;width:48px;height:48px;margin:12px 0 12px;padding:0;border:0;border-radius:50%;background:#fff;color:var(--red);box-shadow:0 3px 14px #2a0c0a40}
+#detail-photo:not(:empty){margin:-72px calc(-1 * var(--side)) 0}
+#detail .detail-image{display:block;width:100%;height:min(46dvh,420px);max-height:none;margin:0;border-radius:0 0 28px 28px}
+@media(min-width:760px){#detail-photo:not(:empty){margin-inline:0}}
+#detail-title{margin:20px 0 14px;font-size:1.9rem;line-height:1.1;letter-spacing:-.04em;font-weight:800;overflow-wrap:anywhere;outline:0}
