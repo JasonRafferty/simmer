@@ -4,7 +4,7 @@ import {mkdir,readFile,readdir} from 'node:fs/promises';
 import {resolve,extname,join} from 'node:path';
 import {createHash,randomUUID,timingSafeEqual} from 'node:crypto';
 import {fetchRecipePage,extractRecipe} from './lib/import.js';
-import {combineShopping,shoppingKey,key,quantity,mergeQuantity} from './lib/ingredients.js';
+import {homeKey,homeName,showAmount,addAmounts} from './lib/shopping.js';
 import {openCatalogue,configureCatalogue,searchCataloguePage,surpriseCatalogue,homeCatalogue,pantryCatalogue,getCatalogueRecipe,catalogueStatus,catalogueFilters,catalogueIdeas,localImageExists,removeCatalogueRecipe} from './lib/catalogue.js';
 import {manualClassification,classificationChanges,applyClassificationChanges} from './lib/manual-classification.js';
 import {estimateMinutes} from './lib/catalogue-index.js';
@@ -20,7 +20,7 @@ await mkdir(DATA,{recursive:true});const catalogue=openCatalogue(DATA);
 {const manual=manualClassification(),changes=classificationChanges(catalogue,manual);if(changes.length){const backup=join(DATA,'catalogue-before-manual-classification-'+Date.now()+'.db');catalogue.prepare('VACUUM INTO ?').run(backup);applyClassificationChanges(catalogue,changes);console.log(`Applied reviewed tags to ${changes.length} catalogue recipes (backup: ${backup})`);}configureCatalogue(catalogue,{hidden:new Set(manual.hidden),hasImage:image=>localImageExists(DATA,image)});}
 // Cloudflare lets browsers keep code and style files for hours. Every address carries a version made from the files
 // themselves, so a page can never be paired with files from another release.
-const shared={'/ingredients.js':'lib/ingredients.js','/steps.js':'lib/steps.js'};
+const shared={'/ingredients.js':'lib/ingredients.js','/steps.js':'lib/steps.js','/shopping.js':'lib/shopping.js'};
 const versionHash=createHash('sha256');for(const file of [...(await readdir(ROOT)).filter(name=>/\.(?:html|css|js)$/.test(name)).sort().map(name=>join(ROOT,name)),...Object.values(shared)])versionHash.update(await readFile(file));
 const VERSION=versionHash.digest('hex').slice(0,12);
 const versioned=(source,type)=>type==='.html'?source.replace(/((?:href|src)="[\w./-]+\.(?:css|js))"/g,`$1?v=${VERSION}"`):type==='.js'?source.replace(/(from\s*'[\w./-]+\.js)'/g,`$1?v=${VERSION}'`).replace("const VERSION='dev'",`const VERSION='${VERSION}'`):source;
@@ -31,7 +31,10 @@ if(!db.prepare('PRAGMA table_info(meals)').all().some(c=>c.name==='name'))db.exe
 // and their planned meals with them, so every shopping amount stays exactly the same.
 {const old=db.prepare('SELECT id,data FROM recipes').all().map(r=>JSON.parse(r.data)).filter(r=>r.yieldUnverified);
 if(old.length){db.exec('BEGIN IMMEDIATE');try{for(const r of old){const next=withServings(r);db.prepare('UPDATE recipes SET data=? WHERE id=?').run(JSON.stringify(next),r.id);db.prepare('UPDATE meals SET servings=min(100,servings*?) WHERE recipe=?').run(next.servings,r.id);}db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}}}
-const state=()=>({recipes:db.prepare('SELECT data FROM recipes ORDER BY rowid DESC').all().map(r=>{const recipe=JSON.parse(r.data);return recipe.providerId?britishRecipe(recipe):recipe;}),meals:db.prepare('SELECT slot,recipe,servings,name FROM meals').all()});
+db.exec('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');
+// What is always in the cupboard, shared by both phones. Null until somebody has chosen.
+const atHome=()=>{const row=db.prepare("SELECT value FROM settings WHERE key='home'").get();return row?JSON.parse(row.value):null;};
+const state=()=>({home:atHome(),recipes:db.prepare('SELECT data FROM recipes ORDER BY rowid DESC').all().map(r=>{const recipe=JSON.parse(r.data);return recipe.providerId?britishRecipe(recipe):recipe;}),meals:db.prepare('SELECT slot,recipe,servings,name FROM meals').all()});
 db.exec('CREATE TABLE IF NOT EXISTS undos(id TEXT PRIMARY KEY,data TEXT NOT NULL)');
 const pruneUndos=()=>db.prepare("DELETE FROM undos WHERE CAST(json_extract(data,'$.expires') AS INTEGER) < ?").run(Date.now());
 pruneUndos();const undoCleanup=setInterval(pruneUndos,60*60*1000);undoCleanup.unref();
@@ -44,19 +47,17 @@ async function tally(path,body){const r=await fetch(tallyURL+path,{method:body?'
 async function deliver(requestId,payload){const result=await tally('/api/integrations/simmer',payload);db.prepare('UPDATE sends SET data=? WHERE id=?').run(JSON.stringify(result),requestId);return result;}
 function preview(body,lists){
   if(!Array.isArray(body.ingredients)||body.ingredients.length>200)throw Error('Select up to 200 ingredients.');
-  const ingredients=combineShopping(body.ingredients.map(i=>{if(!i||!text(i.name,180)||i.needsReview||!(i.amount===null||(Number.isFinite(i.amount)&&i.amount>0&&i.amount<=100000)))throw Error('Check ingredient quantities; resolve ranges before sending.');return {name:text(i.name,180),amount:i.amount,unit:text(i.unit,20),quantityText:text(i.quantityText,40)};}));
+  const rows=new Map();
+  for(const i of body.ingredients){
+    if(!i||!text(i.name,180)||!(i.amount===null||(Number.isFinite(i.amount)&&i.amount>0&&i.amount<=100000)))throw Error('Check the ingredient names and amounts.');
+    const row={name:text(i.name,180),amount:i.amount,unit:text(i.unit,20),quantityText:text(i.quantityText,40)},id=homeKey(row.name),same=rows.get(id);
+    rows.set(id,same?{...same,amount:null,unit:'',quantityText:addAmounts(showAmount(same),row)}:row);
+  }
   const list=body.listId?lists.find(l=>l.id===body.listId&&l.kind==='shopping'&&l.shared):null;
   if(body.listId&&!list)throw Error('Choose a shared shopping list.');
-  return ingredients.map(i=>{
-    const incompatible=ingredients.filter(x=>key(x.name)===key(i.name)).length>1,open=list?.items.filter(x=>!x.done)??[];
-    let matches=open.filter(x=>key(x.text)===key(i.name)),existing=matches[0],merged=existing&&matches.length===1?mergeQuantity(existing.qty??'',i):null;
-    // "onion" can top up "Onions" already in Tally, but only when it is the one clear match and the amounts add up.
-    if(!existing&&ingredients.filter(x=>shoppingKey(x.name)===shoppingKey(i.name)).length===1){
-      const similar=open.filter(x=>shoppingKey(x.text)===shoppingKey(i.name)),total=similar.length===1?mergeQuantity(similar[0].qty??'',i):null;
-      if(total!==null){existing=similar[0];merged=total;}
-    }
-    return {...i,qty:quantity(i),existing:existing?{id:existing.id,qty:existing.qty,text:existing.text}:null,merged,action:incompatible?'review':existing?(merged===null?'review':'merge'):'add'};
-  });
+  // "Onion" tops up "Onions" already on the list. Something already ticked off in Tally is left alone.
+  const open=new Map();for(const item of list?.items.filter(x=>!x.done)??[]){const id=homeKey(item.text);if(!open.has(id))open.set(id,item);}
+  return [...rows].map(([id,i])=>{const existing=open.get(id);return {...i,qty:showAmount(i),existing:existing?{id:existing.id,qty:existing.qty??'',text:existing.text}:null,merged:existing?addAmounts(existing.qty,i):null,action:existing?'merge':'add'};});
 }
 const server=createServer(async(req,res)=>{try{
   const url=new URL(req.url,'http://localhost');
@@ -109,6 +110,11 @@ const server=createServer(async(req,res)=>{try{
       if(!validSlot(body.slot)||(recipe?!db.prepare('SELECT id FROM recipes WHERE id=?').get(recipe):!name))throw Error('Choose a recipe or enter a meal name.');const portions=Number(body.servings??2);if(!Number.isFinite(portions)||portions<1||portions>100)throw Error('Choose 1–100 portions.');
       db.prepare('INSERT INTO meals(slot,recipe,servings,name) VALUES(?,?,?,?) ON CONFLICT(slot) DO UPDATE SET recipe=excluded.recipe,servings=excluded.servings,name=excluded.name').run(body.slot,recipe,portions,name);return send(res,200,state());
     }
+    if(url.pathname==='/api/home'&&req.method==='POST'){
+      if(!Array.isArray(body.items)||body.items.length>300)throw Error('Choose up to 300 ingredients.');
+      const items=[...new Set(body.items.map(x=>text(x,60)).filter(Boolean).map(homeName))];
+      db.prepare("INSERT INTO settings VALUES('home',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(items));return send(res,200,state());
+    }
     if(url.pathname==='/api/meal/remove'&&req.method==='POST'){const meal=db.prepare('SELECT * FROM meals WHERE slot=?').get(text(body.slot));let undoToken;db.exec('BEGIN');try{if(meal)undoToken=recordUndo({meals:[meal]});db.prepare('DELETE FROM meals WHERE slot=?').run(text(body.slot));db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}return send(res,200,{...state(),undoToken});}
     if(url.pathname==='/api/recipe/portions'&&req.method==='POST'){const row=db.prepare('SELECT data FROM recipes WHERE id=?').get(text(body.id));if(!row)throw Error('Recipe no longer available.');const portions=Number(body.servings);if(!Number.isFinite(portions)||portions<1||portions>100)throw Error('Choose 1–100 original portions.');const r=JSON.parse(row.data);r.servings=portions;r.yieldUnverified=false;delete r.servingsEstimated;db.prepare('UPDATE recipes SET data=? WHERE id=?').run(JSON.stringify(r),r.id);return send(res,200,r);}
     if(url.pathname==='/api/meal/move'&&req.method==='POST'){
@@ -120,7 +126,7 @@ const server=createServer(async(req,res)=>{try{
     if(url.pathname==='/api/tally/send'&&req.method==='POST'){
       if(!/^[\w-]{1,64}$/.test(body.requestId??''))throw Error('Missing send identifier.');const previous=db.prepare('SELECT data FROM sends WHERE id=?').get(body.requestId);if(previous){const data=JSON.parse(previous.data);return send(res,200,data.payload?await deliver(body.requestId,data.payload):data);}
       const s=await tally('/api/state?since=-1');if(s.version!==body.version)return send(res,409,{error:'Tally changed. Review the refreshed preview before sending again.'});
-      const rows=preview(body,s.lists);if(rows.some(i=>i.action==='review'))return send(res,409,{error:'Some quantities cannot be combined safely. Untick those ingredients or update them in Tally first.'});if(!rows.length)throw Error('Choose at least one ingredient.');
+      const rows=preview(body,s.lists);if(!rows.length)throw Error('Choose at least one ingredient.');
       const listId=body.listId||randomUUID(),ops=[];if(!body.listId)ops.push({type:'addList',id:listId,name:text(body.name,180)||'Weekly meals',kind:'shopping',shared:true,by:'jason',theme:1});
       for(const i of rows)ops.push(i.existing?{type:'editItem',id:i.existing.id,text:i.existing.text,qty:i.merged}:{type:'addItem',id:randomUUID(),listId,text:i.name,qty:i.qty,by:'jason'});
       const payload={requestId:body.requestId,expectedVersion:s.version,ops,result:{listId,count:rows.length}};

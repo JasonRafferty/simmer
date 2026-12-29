@@ -2,7 +2,7 @@
 // App files and your recipes are fetched fresh when online, so updates show up straight away.
 // The server fills in the version, so each release gets its own set of files and old ones are removed.
 const VERSION='dev',CACHE='simmer-'+VERSION,PHOTOS='simmer-photos-v1',MAX_PHOTOS=400;
-const SHELL=['/','/index.html','/styles.css','/discovery.css','/polish.css','/app.js','/filter-picker.js','/cook-mode.js','/ingredients.js','/steps.js','/manifest.webmanifest','/icon.svg','/assets/icon-192.png','/assets/favicon-32.png'].map(path=>/\.(?:css|js)$/.test(path)?path+'?v='+VERSION:path);
+const SHELL=['/','/index.html','/styles.css','/discovery.css','/polish.css','/app.js','/filter-picker.js','/cook-mode.js','/ingredients.js','/steps.js','/shopping.js','/manifest.webmanifest','/icon.svg','/assets/icon-192.png','/assets/favicon-32.png'].map(path=>/\.(?:css|js)$/.test(path)?path+'?v='+VERSION:path);
 
 self.addEventListener('install',event=>{event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL)).then(()=>self.skipWaiting()));});
 self.addEventListener('activate',event=>{event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key!==CACHE&&key!==PHOTOS).map(key=>caches.delete(key)))).then(()=>self.clients.claim()));});

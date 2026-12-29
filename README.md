@@ -26,7 +26,7 @@ Open http://localhost:4195. Run tests with `npm test`.
 - Save recipes together and adjust known portions. When the source gives no serving count, the controls scale multiples of the original recipe instead of claiming a number of portions. Choose which ingredients to include during shopping review.
 - Ingredient amounts display in metric where conversion is reliable: ounces/pounds become grams, and cups/spoons/fluid ounces become millilitres. Counts stay as counts; cups are treated as 240 ml and are never guessed as grams. Ranges such as “2–3 cups” scale at both ends. Original recipe text remains unchanged.
 - Oven temperatures in methods show °C and gas mark beside the recipe's own wording; oil, sugar and meat temperatures show °C only. The stored method is unchanged.
-- Shopping combines the same ingredient however it is prepared (“onion, chopped” and “2 onions”), but keeps different products and tin sizes apart.
+- Shopping lists what to buy, not how to cut it: “grated ginger” is Ginger, and a plain onion joins the white onion another recipe names. Items are grouped by aisle with estimated pack sizes, optional extras start unticked, and Settings holds what is always at home (shared by both phones). The rules are in `lib/shopping.js`; names it does not recognise keep their own wording.
 - Review shopping before sending to a shared Tally list. Retries cannot apply the same send twice.
 - Undo meal removals and recipe deletions.
 
