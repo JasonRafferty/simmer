@@ -5,10 +5,11 @@ import {resolve,extname,join} from 'node:path';
 import {createHash,randomUUID,timingSafeEqual} from 'node:crypto';
 import {fetchRecipePage,extractRecipe} from './lib/import.js';
 import {combineShopping,shoppingKey,key,quantity,mergeQuantity} from './lib/ingredients.js';
-import {openCatalogue,configureCatalogue,searchCataloguePage,surpriseCatalogue,pantryCatalogue,getCatalogueRecipe,catalogueStatus,catalogueFilters,catalogueIdeas,localImageExists,removeCatalogueRecipe} from './lib/catalogue.js';
+import {openCatalogue,configureCatalogue,searchCataloguePage,surpriseCatalogue,homeCatalogue,pantryCatalogue,getCatalogueRecipe,catalogueStatus,catalogueFilters,catalogueIdeas,localImageExists,removeCatalogueRecipe} from './lib/catalogue.js';
 import {manualClassification,classificationChanges,applyClassificationChanges} from './lib/manual-classification.js';
 import {estimateMinutes} from './lib/catalogue-index.js';
 import {britishRecipe} from './lib/british.js';
+import {withServings} from './lib/portions.js';
 const PORT=Number(process.env.PORT||4195),HOST=process.env.HOST||'127.0.0.1',PASSWORD=process.env.SIMMER_PASSWORD||'',DATA=resolve(process.env.DATA_DIR||'data'),ROOT=resolve('public');
 // Running without a password on a reachable address has to be a deliberate choice.
 if(!['127.0.0.1','::1','localhost'].includes(HOST)&&!PASSWORD&&process.env.ALLOW_NO_PASSWORD!=='1')throw Error('Set SIMMER_PASSWORD, or ALLOW_NO_PASSWORD=1 to let anyone who can reach Simmer use it.');
@@ -26,6 +27,10 @@ const versioned=(source,type)=>type==='.html'?source.replace(/((?:href|src)="[\w
 const filterKeys=['category','cuisine','style','effort','time'],filtersFrom=params=>Object.fromEntries(filterKeys.map(key=>[key,params.getAll(key).filter(Boolean).slice(0,40)]));
 await mkdir(DATA,{recursive:true});const db=new DatabaseSync(join(DATA,'simmer.db'));db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS recipes(id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS meals(slot TEXT PRIMARY KEY, recipe TEXT NOT NULL, servings REAL NOT NULL); CREATE TABLE IF NOT EXISTS sends(id TEXT PRIMARY KEY, data TEXT NOT NULL);');
 if(!db.prepare('PRAGMA table_info(meals)').all().some(c=>c.name==='name'))db.exec("ALTER TABLE meals ADD COLUMN name TEXT NOT NULL DEFAULT ''");
+// Recipes saved before portions were estimated kept their amounts as "1x the original". Turn those into portions once,
+// and their planned meals with them, so every shopping amount stays exactly the same.
+{const old=db.prepare('SELECT id,data FROM recipes').all().map(r=>JSON.parse(r.data)).filter(r=>r.yieldUnverified);
+if(old.length){db.exec('BEGIN IMMEDIATE');try{for(const r of old){const next=withServings(r);db.prepare('UPDATE recipes SET data=? WHERE id=?').run(JSON.stringify(next),r.id);db.prepare('UPDATE meals SET servings=min(100,servings*?) WHERE recipe=?').run(next.servings,r.id);}db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}}}
 const state=()=>({recipes:db.prepare('SELECT data FROM recipes ORDER BY rowid DESC').all().map(r=>{const recipe=JSON.parse(r.data);return recipe.providerId?britishRecipe(recipe):recipe;}),meals:db.prepare('SELECT slot,recipe,servings,name FROM meals').all()});
 db.exec('CREATE TABLE IF NOT EXISTS undos(id TEXT PRIMARY KEY,data TEXT NOT NULL)');
 const pruneUndos=()=>db.prepare("DELETE FROM undos WHERE CAST(json_extract(data,'$.expires') AS INTEGER) < ?").run(Date.now());
@@ -56,6 +61,12 @@ function preview(body,lists){
 const server=createServer(async(req,res)=>{try{
   const url=new URL(req.url,'http://localhost');
   if(!authorized(req)&&url.pathname!=='/api/health'){res.writeHead(401,{'WWW-Authenticate':'Basic realm="Simmer"','Cache-Control':'no-store'});return res.end('Sign in to Simmer.');}
+  // Cards ask for a small copy of the photo. Most photos are already small, so those are sent as they are.
+  if(url.pathname.startsWith('/catalogue-thumbs/')&&req.method==='GET'){
+    const original=url.pathname.replace('/catalogue-thumbs/','/catalogue-images/');if(!localImageExists(DATA,original))return send(res,404,{error:'Photo not found'});
+    let file=join(DATA,url.pathname.slice(1).replace(/\.\w+$/,'.jpg')),photo=await readFile(file).catch(()=>null);if(!photo){file=join(DATA,original.slice(1));photo=await readFile(file);}
+    res.writeHead(200,{'Content-Type':{'.jpg':'image/jpeg','.png':'image/png','.webp':'image/webp'}[extname(file)],'Cache-Control':'public,max-age=2592000','X-Content-Type-Options':'nosniff'});return res.end(photo);
+  }
   if(url.pathname.startsWith('/catalogue-images/')&&req.method==='GET'){
     if(!localImageExists(DATA,url.pathname))return send(res,404,{error:'Photo not found'});
     const file=join(DATA,url.pathname.slice(1));res.writeHead(200,{'Content-Type':{'.jpg':'image/jpeg','.png':'image/png','.webp':'image/webp'}[extname(file)],'Cache-Control':'public,max-age=31536000,immutable','X-Content-Type-Options':'nosniff'});return res.end(await readFile(file));
@@ -72,19 +83,20 @@ const server=createServer(async(req,res)=>{try{
       const page=searchCataloguePage(catalogue,query,filters,{offset,limit:48,seed,mains});
       return send(res,200,{...page,seed,filters:offset?undefined:catalogueFilters(catalogue,filters,page.corrected??query,{mains}),catalogueReady:catalogueStatus(catalogue).ready,version:'filters-v4'});
     }
+    if(url.pathname==='/api/discover/home'&&req.method==='GET')return send(res,200,homeCatalogue(catalogue,text(url.searchParams.get('seed'),40)||randomUUID()));
     if(url.pathname==='/api/discover/filters'&&req.method==='GET')return send(res,200,catalogueFilters(catalogue));
     if(url.pathname==='/api/discover/ideas'&&req.method==='GET')return send(res,200,{ideas:catalogueIdeas(catalogue)});
-    if(url.pathname==='/api/discover/surprise'&&req.method==='GET')return send(res,200,surpriseCatalogue(catalogue,filtersFrom(url.searchParams),{avoid:url.searchParams.getAll('avoid').slice(0,12)})??{filters:null});
+    if(url.pathname==='/api/discover/surprise'&&req.method==='GET')return send(res,200,surpriseCatalogue(catalogue,filtersFrom(url.searchParams),{avoid:url.searchParams.getAll('avoid').slice(0,12),mains:url.searchParams.get('mains')==='1'})??{filters:null});
     if(url.pathname==='/api/discover/pantry'&&req.method==='GET'){const have=url.searchParams.getAll('have').map(h=>text(h,60)).filter(Boolean).slice(0,30);return send(res,200,pantryCatalogue(catalogue,have,{assumeStaples:url.searchParams.get('staples')!=='0',offset:Math.max(0,Number(url.searchParams.get('offset'))||0)}));}
     if(url.pathname==='/api/discover/remove'&&req.method==='POST'){removeCatalogueRecipe(catalogue,text(body.providerId,80));return send(res,200,{removed:true});}
-    if(url.pathname==='/api/discover/recipe'&&req.method==='GET'){const recipe=getCatalogueRecipe(catalogue,url.searchParams.get('id')??'');if(!localImageExists(DATA,recipe.image))throw Error('This recipe photo is unavailable.');return send(res,200,{...britishRecipe(recipe),estimatedMinutes:estimateMinutes(recipe)});}
+    if(url.pathname==='/api/discover/recipe'&&req.method==='GET'){const recipe=getCatalogueRecipe(catalogue,url.searchParams.get('id')??'');if(!localImageExists(DATA,recipe.image))throw Error('This recipe photo is unavailable.');return send(res,200,{...britishRecipe(withServings(recipe)),estimatedMinutes:estimateMinutes(recipe)});}
     if(url.pathname==='/api/recipe'&&req.method==='POST'){
       if(!text(body.name,180)||!Array.isArray(body.ingredients)||!body.ingredients.length||body.ingredients.length>100||!Number.isFinite(Number(body.servings))||Number(body.servings)<1||Number(body.servings)>100)throw Error('Add a name, valid portions and ingredients.');
       const safeURL=s=>{try{const u=new URL(s);return ['http:','https:'].includes(u.protocol)?u.href:'';}catch{return '';}};
       const providerId=/^(?:\d{1,12}|(?:epic|nlg|tasty)-[a-f0-9]{24})$/.test(body.providerId??'')?body.providerId:null;
       const existing=providerId?state().recipes.find(r=>r.providerId===providerId):null;
       const recipe={id:body.id&&/^[\w-]{1,64}$/.test(body.id)?body.id:existing?.id??randomUUID(),name:text(body.name,180),servings:Number(body.servings),ingredients:body.ingredients.map(s=>text(s,500)).filter(Boolean),instructions:text(body.instructions),prep:Math.max(0,Math.min(1440,Number(body.prep)||0)),cook:Math.max(0,Math.min(1440,Number(body.cook)||0)),estimatedMinutes:Math.max(0,Math.min(2880,Math.round(Number(body.estimatedMinutes)||0))),source:safeURL(body.source),image:localImageExists(DATA,body.image)?body.image:safeURL(body.image),...(providerId?{providerId,provider:providerId.startsWith('tasty-')?'Tasty':providerId.startsWith('epic-')?'Epicurious':providerId.startsWith('nlg-')?'RecipeNLG':'TheMealDB',providerURL:providerId.startsWith('tasty-')?'https://tasty.co/':providerId.startsWith('epic-')?'https://www.epicurious.com/':providerId.startsWith('nlg-')?'https://recipenlg.cs.put.poznan.pl/':'https://www.themealdb.com',yieldUnverified:!!body.yieldUnverified}:{})};
-      recipe.yieldUnverified=!!body.yieldUnverified;
+      recipe.yieldUnverified=!!body.yieldUnverified;if(body.servingsEstimated&&!recipe.yieldUnverified)recipe.servingsEstimated=true;
       if(!recipe.ingredients.length)throw Error('Add an ingredient.');db.prepare('INSERT INTO recipes VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(recipe.id,JSON.stringify(recipe));return send(res,200,recipe);
     }
     if(url.pathname==='/api/recipe/delete'&&req.method==='POST'){let undoToken;db.exec('BEGIN');try{const recipe=db.prepare('SELECT data FROM recipes WHERE id=?').get(text(body.id));if(recipe)undoToken=recordUndo({recipe:JSON.parse(recipe.data),meals:db.prepare('SELECT * FROM meals WHERE recipe=?').all(text(body.id))});db.prepare('DELETE FROM meals WHERE recipe=?').run(text(body.id));db.prepare('DELETE FROM recipes WHERE id=?').run(text(body.id));db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}return send(res,200,{...state(),undoToken});}
@@ -98,7 +110,7 @@ const server=createServer(async(req,res)=>{try{
       db.prepare('INSERT INTO meals(slot,recipe,servings,name) VALUES(?,?,?,?) ON CONFLICT(slot) DO UPDATE SET recipe=excluded.recipe,servings=excluded.servings,name=excluded.name').run(body.slot,recipe,portions,name);return send(res,200,state());
     }
     if(url.pathname==='/api/meal/remove'&&req.method==='POST'){const meal=db.prepare('SELECT * FROM meals WHERE slot=?').get(text(body.slot));let undoToken;db.exec('BEGIN');try{if(meal)undoToken=recordUndo({meals:[meal]});db.prepare('DELETE FROM meals WHERE slot=?').run(text(body.slot));db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}return send(res,200,{...state(),undoToken});}
-    if(url.pathname==='/api/recipe/portions'&&req.method==='POST'){const row=db.prepare('SELECT data FROM recipes WHERE id=?').get(text(body.id));if(!row)throw Error('Recipe no longer available.');const portions=Number(body.servings);if(!Number.isFinite(portions)||portions<1||portions>100)throw Error('Choose 1–100 original portions.');const r=JSON.parse(row.data);r.servings=portions;r.yieldUnverified=false;db.prepare('UPDATE recipes SET data=? WHERE id=?').run(JSON.stringify(r),r.id);return send(res,200,r);}
+    if(url.pathname==='/api/recipe/portions'&&req.method==='POST'){const row=db.prepare('SELECT data FROM recipes WHERE id=?').get(text(body.id));if(!row)throw Error('Recipe no longer available.');const portions=Number(body.servings);if(!Number.isFinite(portions)||portions<1||portions>100)throw Error('Choose 1–100 original portions.');const r=JSON.parse(row.data);r.servings=portions;r.yieldUnverified=false;delete r.servingsEstimated;db.prepare('UPDATE recipes SET data=? WHERE id=?').run(JSON.stringify(r),r.id);return send(res,200,r);}
     if(url.pathname==='/api/meal/move'&&req.method==='POST'){
       if(!validSlot(body.from)||!validSlot(body.to))throw Error('Invalid meal slot.');db.exec('BEGIN');try{const a=db.prepare('SELECT * FROM meals WHERE slot=?').get(body.from),b=db.prepare('SELECT * FROM meals WHERE slot=?').get(body.to);if(!a)throw Error('This meal has moved. Refresh and try again.');db.prepare('DELETE FROM meals WHERE slot IN (?,?)').run(body.from,body.to);db.prepare('INSERT INTO meals(slot,recipe,servings,name) VALUES(?,?,?,?)').run(body.to,a.recipe,a.servings,a.name);if(b)db.prepare('INSERT INTO meals(slot,recipe,servings,name) VALUES(?,?,?,?)').run(body.from,b.recipe,b.servings,b.name);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}return send(res,200,state());
     }

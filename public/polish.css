@@ -50,9 +50,10 @@ header :focus-visible,.hero :focus-visible,.week-nav :focus-visible{outline-colo
 .all-title{margin:28px 18px 0}
 .shelf{min-height:248px;scroll-snap-type:x proximity;scroll-padding-left:18px;transition:opacity .15s}
 .shelf.loading{opacity:.45}
-.shelf-card{flex:none;width:232px;height:248px;padding:0;overflow:hidden;border:0;border-radius:22px;background:#fff;text-align:left;scroll-snap-align:start}
+.shelf-card{position:relative;flex:none;width:232px;height:248px;overflow:hidden;border-radius:22px;background:#fff;text-align:left;scroll-snap-align:start}
+.shelf-open{display:block;width:100%;height:100%;padding:0;border:0;background:none;color:inherit;text-align:left}
 .shelf-card img{display:block;width:100%;height:156px;object-fit:cover;background:var(--blush)}
-.shelf-card>span{display:block;height:92px;padding:11px 16px}
+.shelf-open>span{display:block;height:92px;padding:11px 16px}
 .shelf-card b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:1rem;line-height:1.25;font-weight:800;letter-spacing:-.02em}
 .shelf-card small{display:block;margin-top:4px;color:var(--muted);font-size:.84rem}
 .surprise{display:flex;align-items:center;gap:14px;width:calc(100% - 36px);min-height:76px;margin:18px 18px 8px;padding:0 20px;border:0;border-radius:22px;background:var(--peach);color:var(--cocoa);text-align:left}
@@ -69,6 +70,7 @@ header :focus-visible,.hero :focus-visible,.week-nav :focus-visible{outline-colo
 .result-open small{display:block;overflow:hidden;color:var(--muted);font-size:.84rem;line-height:1.45;text-overflow:ellipsis;white-space:nowrap}
 .result-open>span{min-width:0}
 .heart{display:grid;place-items:center;flex:none;width:48px;height:48px;margin-right:-10px;padding:0;border:0;border-radius:50%;background:none;color:#a4766b}
+.shelf-card .heart{position:absolute;top:8px;right:8px;width:44px;height:44px;margin:0;background:#fff;color:var(--red)}
 .heart[aria-pressed=true]{color:var(--red)}.heart[aria-pressed=true] svg{fill:currentColor}
 .search-bar{position:fixed;z-index:14;left:50%;bottom:calc(var(--nav-top) + 8px);transform:translateX(-50%);display:flex;align-items:center;width:min(460px,calc(100% - 24px));height:56px;padding:0 6px 0 18px;border-radius:20px;background:#fff;box-shadow:0 12px 34px -12px #5c1d1780}
 .search-bar>svg{flex:none;color:var(--red)}

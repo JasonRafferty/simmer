@@ -36,7 +36,9 @@ document.body.dataset.view='discover';let currentTab='discover',discoverScroll=0
 function tab(name){if(currentTab==='discover'){discoverScroll=scrollY;persistDiscovery();}currentTab=name;if(name!=='discover')pickSlot=null;for(const id of ['discover','week','recipes'])$('#'+id).hidden=name!==id;document.body.dataset.view=name;document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===name));requestAnimationFrame(()=>scrollTo({top:name==='discover'?discoverScroll:0,behavior:'instant'}));}
 $('#picker').addEventListener('close',()=>{if(!pickerTransfer)pickSlot=null;pickerTransfer=false;});
 $('#editor').addEventListener('close',()=>{pickSlot=null;});
-document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab(b.dataset.tab);if(b.dataset.tab==='discover'&&!$('#discover-query').value.trim()&&!FILTERS.some(key=>selectedFilterValues($('#discover-'+key)).length)){discoverScroll=0;mixCravings();discover('');}});
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab(b.dataset.tab);if(b.dataset.tab==='discover'&&!$('#discover-query').value.trim()&&!FILTERS.some(key=>selectedFilterValues($('#discover-'+key)).length)&&!mainsOnly){discoverScroll=0;discoverMode='search';mixCravings();discover('');}});
+// Cards use the small copy of a photo; the recipe itself shows the full one.
+const thumb=url=>String(url??'').replace(/^\/catalogue-images\//,'/catalogue-thumbs/');
 const plus='<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 const duration=n=>n<60?`${n} min`:`${Math.floor(n/60)} hr${n%60?' '+n%60:''}`,recipeMinutes=r=>(r.prep+r.cook)||r.estimatedMinutes||0;
 const slotName=slot=>`${new Date(slot.slice(0,10)+'T12:00:00').toLocaleDateString('en-GB',{weekday:'long'})} ${slot.split(':')[1]}`;
@@ -45,14 +47,14 @@ const mealAt=slot=>state.meals.find(m=>m.slot===slot),mealName=meal=>state.recip
 function markMoving(){$('#meal-actions').hidden=!moving;$('#calendar').classList.toggle('moving-active',!!moving);for(const el of document.querySelectorAll('[data-slot]'))el.classList.toggle('moving',el.dataset.slot===moving);if(moving)$('#move-hint').textContent=`Tap where ${mealName(mealAt(moving))} should go`;}
 function render(){
   const days=dates(),short=d=>d.toLocaleDateString('en-GB',{day:'numeric',month:'short'});$('#week-title').textContent=`${short(days[0])} to ${short(days[6])}`;$('#today').hidden=!offset;$('#week').classList.toggle('other-week',!!offset);
-  $('#calendar').innerHTML=days.map(d=>{const date=localDate(d);return `<div class="day ${date===localDate(new Date())?'today':''}"><div class="date">${d.toLocaleDateString('en-GB',{weekday:'short'})}<b>${d.getDate()}</b></div>${['lunch','dinner'].map(type=>{const slot=date+':'+type,meal=state.meals.find(m=>m.slot===slot),r=state.recipes.find(r=>r.id===meal?.recipe),name=r?.name||meal?.name;return `<button class="slot ${meal?'filled':'empty'} ${r?.image?'photo':''}" data-slot="${slot}" aria-label="${esc(slotName(slot))}: ${meal?esc(name):'add a meal'}">${r?.image?`<img src="${esc(r.image)}" alt="" draggable="false" referrerpolicy="no-referrer">`:''}${meal?`<span><b>${esc(name)}</b>${r&&recipeMinutes(r)?`<em>${duration(recipeMinutes(r))}</em>`:''}</span>`:plus}</button>`;}).join('')}</div>`;}).join('');
+  $('#calendar').innerHTML=days.map(d=>{const date=localDate(d);return `<div class="day ${date===localDate(new Date())?'today':''}"><div class="date">${d.toLocaleDateString('en-GB',{weekday:'short'})}<b>${d.getDate()}</b></div>${['lunch','dinner'].map(type=>{const slot=date+':'+type,meal=state.meals.find(m=>m.slot===slot),r=state.recipes.find(r=>r.id===meal?.recipe),name=r?.name||meal?.name;return `<button class="slot ${meal?'filled':'empty'} ${r?.image?'photo':''}" data-slot="${slot}" aria-label="${esc(slotName(slot))}: ${meal?esc(name):'add a meal'}">${r?.image?`<img src="${esc(thumb(r.image))}" alt="" draggable="false" referrerpolicy="no-referrer">`:''}${meal?`<span><b>${esc(name)}</b>${r&&recipeMinutes(r)?`<em>${duration(recipeMinutes(r))}</em>`:''}</span>`:plus}</button>`;}).join('')}</div>`;}).join('');
   markMoving();
   const query=$('#search').value.toLowerCase();const recipes=state.recipes.filter(r=>r.name.toLowerCase().includes(query));
-  $('#recipe-grid').innerHTML=recipes.length?recipes.map(r=>`<button class="recipe-card" data-recipe="${r.id}"><div class="recipe-cover">${r.image?`<img src="${esc(r.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:'♨'}</div><div class="copy"><b>${esc(r.name)}</b><small>${r.prep+r.cook?r.prep+r.cook+' min · ':''}${r.yieldUnverified?'Original recipe · servings unknown':r.servings+' portions'}</small></div></button>`).join(''):`<div class="empty-state"><b>${query?'Nothing found just yet':'Your favourites live here'}</b>${query?'Try another name.':'Tap the heart on a recipe in Search to keep it here.<br>Saved for both of you.'}</div>`;
+  $('#recipe-grid').innerHTML=recipes.length?recipes.map(r=>`<button class="recipe-card" data-recipe="${r.id}"><div class="recipe-cover">${r.image?`<img src="${esc(thumb(r.image))}" alt="" loading="lazy" referrerpolicy="no-referrer">`:'♨'}</div><div class="copy"><b>${esc(r.name)}</b><small>${r.prep+r.cook?r.prep+r.cook+' min · ':''}${r.yieldUnverified?'Original recipe · servings unknown':(r.servingsEstimated?'About ':'')+r.servings+' portions'}</small></div></button>`).join(''):`<div class="empty-state"><b>${query?'Nothing found just yet':'Your favourites live here'}</b>${query?'Try another name.':'Tap the heart on a recipe in Search to keep it here.<br>Saved for both of you.'}</div>`;
   updateSavedBadges();
 }
 $('#previous').onclick=()=>{offset--;moving=null;render();};$('#next').onclick=()=>{offset++;moving=null;render();};$('#today').onclick=()=>{offset=0;moving=null;render();};$('#search').oninput=render;
-function renderPicker(){const query=$('#picker-query').value.trim().toLowerCase(),current=mealAt(pickSlot)?.recipe;const matches=state.recipes.filter(r=>r.id!==current&&r.name.toLowerCase().includes(query)),shown=matches.slice(0,6);$('#picker-query').hidden=!query&&matches.length<=6;$('#picker-count').textContent=matches.length>6?`Showing 6 of ${matches.length} saved recipes`:!matches.length?(query?'No saved recipes match.':'No saved recipes to pick from yet.'):'';$('#picker-list').innerHTML=shown.map(r=>`<button class="plate" data-pick="${r.id}">${r.image?`<img src="${esc(r.image)}" alt="" referrerpolicy="no-referrer">`:'<i>♨</i>'}<b>${esc(r.name)}</b></button>`).join('');}
+function renderPicker(){const query=$('#picker-query').value.trim().toLowerCase(),current=mealAt(pickSlot)?.recipe;const matches=state.recipes.filter(r=>r.id!==current&&r.name.toLowerCase().includes(query)),shown=matches.slice(0,6);$('#picker-query').hidden=!query&&matches.length<=6;$('#picker-count').textContent=matches.length>6?`Showing 6 of ${matches.length} saved recipes`:!matches.length?(query?'No saved recipes match.':'No saved recipes to pick from yet.'):'';$('#picker-list').innerHTML=shown.map(r=>`<button class="plate" data-pick="${r.id}">${r.image?`<img src="${esc(thumb(r.image))}" alt="" referrerpolicy="no-referrer">`:'<i>♨</i>'}<b>${esc(r.name)}</b></button>`).join('');}
 function picker(slot){pickSlot=slot;const meal=mealAt(slot),r=state.recipes.find(r=>r.id===meal?.recipe);$('#picker-title').textContent=slotName(slot);$('#planned').hidden=!meal;$('#picker-heading').textContent=meal?'Swap for something else':'Pick from our saved recipes';
   if(meal){$('#planned-name').textContent=[mealName(meal),r&&recipeMinutes(r)?duration(recipeMinutes(r)):'',r?amountLabel(r,meal.servings):''].filter(Boolean).join(', ');$('#planned-recipe').hidden=!r;}
   $('#quick-meal-name').value=meal&&!r?meal.name:'';$('#picker-query').value='';renderPicker();show('picker');}
@@ -80,7 +82,7 @@ function editor(recipe={}){const f=$('#recipe-form');f.reset();for(const name of
 $('#quick-meal-form').onsubmit=e=>{e.preventDefault();action(async()=>{state=await api('meal',{slot:pickSlot,name:$('#quick-meal-name').value,servings:2});$('#picker').close();render();toast('Meal planned');});};
 $('#meal-cancel').onclick=()=>{moving=null;render();};
 $('#picker-search').onclick=()=>{pickerTransfer=true;$('#picker').close();tab('discover');toast(`Choose a recipe, then tap Add to ${slotName(pickSlot)}.`);};
-$('#recipe-form').onsubmit=e=>{e.preventDefault();action(async()=>{const body=Object.fromEntries(new FormData(e.target));const prior=state.recipes.find(r=>r.id===body.id);if(prior?.providerId)Object.assign(body,{providerId:prior.providerId,yieldUnverified:prior.yieldUnverified&&Number(body.servings)===prior.servings});body.ingredients=body.ingredients.split('\n').filter(s=>s.trim());const recipe=await api('recipe',body);if(pickSlot){await api('meal',{slot:pickSlot,recipe:recipe.id,servings:recipe.yieldUnverified?1:usualPortions});pickSlot=null;}$('#editor').close();await refresh();toast('Recipe saved for both of you');});};
+$('#recipe-form').onsubmit=e=>{e.preventDefault();action(async()=>{const body=Object.fromEntries(new FormData(e.target));const prior=state.recipes.find(r=>r.id===body.id);if(prior?.providerId)Object.assign(body,{providerId:prior.providerId,yieldUnverified:prior.yieldUnverified&&Number(body.servings)===prior.servings,servingsEstimated:prior.servingsEstimated&&Number(body.servings)===prior.servings});body.ingredients=body.ingredients.split('\n').filter(s=>s.trim());const recipe=await api('recipe',body);if(pickSlot){await api('meal',{slot:pickSlot,recipe:recipe.id,servings:recipe.yieldUnverified?1:usualPortions});pickSlot=null;}$('#editor').close();await refresh();toast('Recipe saved for both of you');});};
 $('#recipe-grid').onclick=e=>{const card=e.target.closest('[data-recipe]');if(card)openDetail(card.dataset.recipe);};
 let detailSlot=null;
 function openDetail(id,servings=null,slot=null){detailRecipe=state.recipes.find(r=>r.id===id);detailServings=servings??(detailRecipe?.yieldUnverified?1:usualPortions);detailSlot=slot;if(!detailRecipe)return;renderDetail();show('detail');}
@@ -88,14 +90,14 @@ const recipeBaseServings=r=>r.yieldUnverified?1:r.servings;
 const amountLabel=(r,n)=>r.yieldUnverified?`${n}× original recipe`:`${n} portion${n===1?'':'s'}`;
 function renderDetail(){
   const r=detailRecipe;$('#detail-title').textContent=r.name;
-  let remove=$('#remove-catalogue-recipe');if(!remove){remove=document.createElement('button');remove.id='remove-catalogue-recipe';remove.className='icon-button';remove.setAttribute('aria-label','Remove recipe from collection');remove.title='Remove recipe';remove.innerHTML='<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6"/></svg>';$('#plan-recipe').after(remove);remove.onclick=()=>{if(!confirm('Remove this recipe from the shared collection for both of you? Saved copies and planned meals will be kept.'))return;action(async()=>{await api('discover/remove',{providerId:detailRecipe.providerId});discovery=discovery.filter(x=>x.providerId!==detailRecipe.providerId);$('#detail').close();renderDiscovery();persistDiscovery();await discover($('#discover-query').value);catalogueCount=-1;await refreshCatalogue();toast('Recipe removed from the shared collection');});};}remove.hidden=!r.providerId||currentTab!=='discover';
+  let remove=$('#remove-catalogue-recipe');if(!remove){remove=document.createElement('button');remove.id='remove-catalogue-recipe';remove.className='icon-button';remove.setAttribute('aria-label','Remove recipe from collection');remove.title='Remove recipe';remove.innerHTML='<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6"/></svg>';$('#plan-recipe').after(remove);remove.onclick=()=>{if(!confirm('Remove this recipe from the shared collection for both of you? Saved copies and planned meals will be kept.'))return;action(async()=>{await api('discover/remove',{providerId:detailRecipe.providerId});discovery=discovery.filter(x=>x.providerId!==detailRecipe.providerId);failedPhotos.add(detailRecipe.providerId);for(const card of document.querySelectorAll(`#browse [data-card="${detailRecipe.providerId}"]`))card.remove();$('#detail').close();renderDiscovery();persistDiscovery();await discover($('#discover-query').value);catalogueCount=-1;await refreshCatalogue();toast('Recipe removed from the shared collection');});};}remove.hidden=!r.providerId||currentTab!=='discover';
   $('#plan-recipe').textContent=pickSlot?`Add to ${slotName(pickSlot)}`:'Add to our week';$('#save-discovered').hidden=!!r.id;$('#edit-recipe').hidden=!r.id;$('#delete-recipe').hidden=!r.id;
   const ingredients=scaled(r.ingredients,recipeBaseServings(r),detailServings);
   $('#detail-body').innerHTML=`${r.image?`<img class="detail-image" src="${esc(r.image)}" alt="${esc(r.name)}" referrerpolicy="no-referrer">`:''}
     ${r.prep||r.cook?`<p class="recipe-meta">${r.prep?'Prep '+r.prep+' min':''}${r.prep&&r.cook?' · ':''}${r.cook?'Cook '+r.cook+' min':''}</p>`:r.estimatedMinutes?`<p class="recipe-meta">About ${r.estimatedMinutes} min · estimated from the method</p>`:''}
     ${instructionSteps(r.instructions).length?'<button class="primary start-cooking" data-cook>Start cooking ▶</button>':''}
     <div class="portions"><button data-portion="-1" aria-label="${r.yieldUnverified?'Less of original recipe':'Fewer portions'}" ${detailServings<=1?'disabled':''}>−</button><b>${amountLabel(r,detailServings)}</b><button data-portion="1" aria-label="${r.yieldUnverified?'More of original recipe':'More portions'}" ${detailServings>=100?'disabled':''}>+</button></div>
-    ${r.yieldUnverified?'<p class="hint">Serving count unknown. 1× uses the source’s original ingredient amounts; larger amounts multiply the whole recipe.</p>':''}
+    ${r.servingsEstimated?`<p class="hint">The recipe doesn’t say how many it serves. Our guess is ${r.servings} for the full amounts${r.id?', and you can change it in Edit recipe':''}.</p>`:''}${r.yieldUnverified?'<p class="hint">Serving count unknown. 1× uses the source’s original ingredient amounts; larger amounts multiply the whole recipe.</p>':''}
     <h3>Ingredients</h3><p class="hint">Choose what you need when adding to your shopping list.</p>
     <ul class="ingredient-list">${ingredients.map(i=>`<li><span><b>${esc(quantity(i))}</b> ${esc(i.name)}</span></li>`).join('')}</ul>
     <details class="instructions-section"><summary>Let’s make it <span>${instructionSteps(r.instructions).length} steps</span></summary>${r.instructions?`<ol class="instructions">${instructionSteps(r.instructions).map(s=>`<li>${esc(s)}</li>`).join('')}</ol>`:'<p class="hint">No instructions added yet.</p>'}</details>
@@ -110,7 +112,7 @@ $('#plan-recipe').onclick=()=>action(async()=>{await saveSelected();$('#detail')
 $('#plan-slots').onclick=e=>{const b=e.target.closest('[data-plan-slot]');if(b)action(async()=>{const existing=state.meals.find(m=>m.slot===b.dataset.planSlot);if(existing&&!confirm('Replace the meal already planned here?'))return;state=await api('meal',{slot:b.dataset.planSlot,recipe:detailRecipe.id,servings:detailServings});$('#plan-picker').close();tab('week');render();toast('Meal added to our week');});};
 $('#shop-recipe').onclick=()=>action(async()=>{await saveSelected();$('#detail').close();await openShopping([{recipe:detailRecipe.id,servings:detailServings,label:detailRecipe.name,selected:true}],detailRecipe.name);});
 
-const failedPhotos=new Set();let discovery=[],searchSequence=0,searchWatch,discoverMore=null,discoverSeed='',discoverTotal=0,discoverMode='search',discoverQuery='',pantryItems=[],loadingMore=false,catalogueCount=-1;
+const failedPhotos=new Set();let mainsOnly='',home=null,allFilters=null,discovery=[],searchSequence=0,searchWatch,discoverMore=null,discoverSeed='',discoverTotal=0,discoverMode='search',discoverQuery='',pantryItems=[],loadingMore=false,catalogueCount=-1;
 const filterPickers=setupFilterPickers(),cook=setupCookMode({esc,toast});
 let popularCuisines=new Set(['American','Italian','French','Mexican','British','Chinese','Indian','Japanese','Spanish','Thai']);
 function applyFilters(filters){
@@ -129,20 +131,20 @@ function applyFilters(filters){
  const time=$('#discover-time'),times=selectedFilterValues(time);time.replaceChildren(new Option('Any time',''),...Object.entries({'30':'Under 30 min','30-60':'30–60 min','60+':'Over 1 hour'}).map(([value,label])=>new Option(label+' · '+(filters.times?.[value]??0).toLocaleString(),value)));setFilterValues(time,times);
  filterPickers.sync();showDiscoverView();
 }
-$('#clear-filters').onclick=()=>{for(const key of FILTERS)setFilterValues($('#discover-'+key),[]);filterPickers.sync();discover($('#discover-query').value);};
+$('#clear-filters').onclick=()=>{mainsOnly='';for(const key of FILTERS)setFilterValues($('#discover-'+key),[]);filterPickers.sync();discover($('#discover-query').value);};
 function persistDiscovery(){try{sessionStorage.setItem('simmer-discovery',JSON.stringify({version:'list-v1',mains:mainsOnly,results:$('#discover').classList.contains('results'),title:$('#discover-title').textContent,query:$('#discover-query').value,more:discoverMore,seed:discoverSeed,total:discoverTotal,mode:discoverMode,searched:discoverQuery,pantry:pantryItems,status:$('#discover-status').textContent,time:selectedFilterValues($('#discover-time')),category:selectedFilterValues($('#discover-category')),cuisine:selectedFilterValues($('#discover-cuisine')),style:selectedFilterValues($('#discover-style')),effort:selectedFilterValues($('#discover-effort')),recipes:discovery,scroll:discoverScroll,catalogue:catalogueCount}));}catch{}}
 const heart='<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>';
 // Only touches hearts whose saved state changed, so photos and scrolling are undisturbed.
-function updateSavedBadges(){const saved=new Set(state.recipes.map(r=>r.providerId).filter(Boolean));for(const button of document.querySelectorAll('#discover-results [data-save]')){const isSaved=String(saved.has(button.dataset.save));if(button.getAttribute('aria-pressed')!==isSaved)button.setAttribute('aria-pressed',isSaved);}}
+function updateSavedBadges(){const saved=new Set(state.recipes.map(r=>r.providerId).filter(Boolean));for(const button of document.querySelectorAll('#discover [data-save]')){const isSaved=String(saved.has(button.dataset.save));if(button.getAttribute('aria-pressed')!==isSaved)button.setAttribute('aria-pressed',isSaved);}}
 const facts=r=>[r.minutes?duration(r.minutes):'',r.ingredientCount?r.ingredientCount+' ingredients':''].filter(Boolean).join(', ');
 // Ideas when nothing is searched for; a plain list of matches once there is a search or a filter.
 function showDiscoverView(saved){
-  const chosen=FILTERS.flatMap(key=>[...$('#discover-'+key).selectedOptions].filter(o=>o.value).map(o=>o.textContent.split(' · ')[0])),results=saved?saved.results:discoverMode==='pantry'||!!discoverQuery||!!chosen.length;
+  const chosen=FILTERS.flatMap(key=>[...$('#discover-'+key).selectedOptions].filter(o=>o.value).map(o=>o.textContent.split(' · ')[0])),results=saved?saved.results:discoverMode==='pantry'||!!discoverQuery||!!chosen.length||mainsOnly==='all';
   $('#discover').classList.toggle('results',results);$('#browse').hidden=results;$('#clear-search').hidden=!results;
-  $('#discover-title').textContent=saved?.title??(!results?'What do you fancy?':discoverMode==='pantry'?'What we can make':discoverQuery||chosen.slice(0,3).join(', '));
+  $('#discover-title').textContent=saved?.title??(!results?'What do you fancy?':discoverMode==='pantry'?'What we can make':discoverQuery||chosen.slice(0,3).join(', ')||'New dishes');
 }
 function renderDiscovery(added=null){
-  const saved=new Set(state.recipes.map(r=>r.providerId).filter(Boolean)),cards=(added??discovery).filter(r=>!failedPhotos.has(r.providerId)).map(r=>{const about=discoverMode==='pantry'?(r.missingCount?`Missing ${r.missingCount}: ${r.missing.join(', ')}${r.missingCount>r.missing.length?'…':''}`:'✓ You have everything'):r.cuisine&&!/not specified|international/i.test(r.cuisine)?r.cuisine.split(' · ').join(', '):'';return `<div class="result" data-card="${r.providerId}"><button class="result-open" data-discover="${r.providerId}"><img src="${esc(r.image)}" alt="" loading="lazy" referrerpolicy="no-referrer"><span><b>${esc(r.name)}</b><small>${esc(facts(r))}</small>${about?`<small>${esc(about)}</small>`:''}</span></button><button class="heart" data-save="${r.providerId}" aria-label="Save ${esc(r.name)}" aria-pressed="${saved.has(r.providerId)}">${heart}</button></div>`;}).join('');
+  const saved=new Set(state.recipes.map(r=>r.providerId).filter(Boolean)),cards=(added??discovery).filter(r=>!failedPhotos.has(r.providerId)).map(r=>{const about=discoverMode==='pantry'?(r.missingCount?`Missing ${r.missingCount}: ${r.missing.join(', ')}${r.missingCount>r.missing.length?'…':''}`:'✓ You have everything'):r.cuisine&&!/not specified|international/i.test(r.cuisine)?r.cuisine.split(' · ').join(', '):'';return `<div class="result" data-card="${r.providerId}"><button class="result-open" data-discover="${r.providerId}"><img src="${esc(thumb(r.image))}" alt="" loading="lazy" referrerpolicy="no-referrer"><span><b>${esc(r.name)}</b><small>${esc(facts(r))}</small>${about?`<small>${esc(about)}</small>`:''}</span></button><button class="heart" data-save="${r.providerId}" aria-label="Save ${esc(r.name)}" aria-pressed="${saved.has(r.providerId)}">${heart}</button></div>`;}).join('');
   if(added)$('#discover-results').insertAdjacentHTML('beforeend',cards);else $('#discover-results').innerHTML=cards;
   $('#discover-more').textContent=discoverMore!=null?'Loading more recipes…':discovery.length>12?'That’s everything for this search.':'';
 }
@@ -151,7 +153,7 @@ $('#detail').addEventListener('close',()=>{if(currentTab==='discover')requestAni
 let savedDiscovery;try{savedDiscovery=JSON.parse(sessionStorage.getItem('simmer-discovery')||'null');}catch{}
 if(savedDiscovery?.version!=='list-v1')savedDiscovery=null;
 if(savedDiscovery){discovery=savedDiscovery.recipes??[];({more:discoverMore=null,seed:discoverSeed='',total:discoverTotal=0,mode:discoverMode='search',searched:discoverQuery='',pantry:pantryItems=[]}=savedDiscovery);$('#discover-status').textContent=savedDiscovery.status??'';$('#discover-query').value=savedDiscovery.query??'';discoverScroll=savedDiscovery.scroll??0;showDiscoverView(savedDiscovery);renderDiscovery();requestAnimationFrame(()=>scrollTo({top:discoverScroll,behavior:'instant'}));}
-api('discover/filters').then(filters=>{for(const key of FILTERS){const select=$('#discover-'+key);for(const value of [].concat(savedDiscovery?.[key]??[]))if(value)select.add(new Option(value,value,true,true));}applyFilters(filters);}).catch(()=>toast('Search filters could not load.'));
+api('discover/filters').then(filters=>{for(const key of FILTERS){const select=$('#discover-'+key);for(const value of [].concat(savedDiscovery?.[key]??[]))if(value)select.add(new Option(value,value,true,true));}allFilters=filters;applyFilters(filters);}).catch(()=>toast('Search filters could not load.'));
 for(const id of FILTERS.map(key=>'discover-'+key))$('#'+id).onchange=()=>{filterPickers.sync();discover($('#discover-query').value);};
 const currentFilters=()=>Object.fromEntries(FILTERS.map(key=>[key,selectedFilterValues($('#discover-'+key))]));
 function searchParams(q,extra={},filters=currentFilters()){const params=new URLSearchParams({q,...extra});for(const [key,values]of Object.entries(filters))for(const value of values)params.append(key,value);return params;}
@@ -164,11 +166,13 @@ function describeResults(result){
 }
 function keepFilling(){requestAnimationFrame(()=>{if(discoverMore!=null&&currentTab==='discover'&&$('#discover-more').getBoundingClientRect().top<innerHeight+800)loadMore();});}
 // "See all" on Ready in 30 minutes keeps to main courses until the search or the filters are cleared.
-let mainsOnly=!!savedDiscovery?.mains;
+if(savedDiscovery)mainsOnly=savedDiscovery.mains===true?'filtered':savedDiscovery.mains||'';
 async function discover(query,retry=0){
   clearTimeout(searchWatch);
   const sequence=++searchSequence;const q=query.trim();if(q.length===1)return toast('Enter at least two letters or clear the search to browse.');
-  if(!retry){discoverSeed=Math.random().toString(36).slice(2,12);$('#surprise-banner').hidden=true;}discoverMode='search';discoverQuery=q;showDiscoverView();if(q||!$('#discover').classList.contains('results'))mainsOnly=false;if(!retry&&currentTab==='discover')scrollTo({top:0,behavior:'instant'});
+  if(!retry){discoverSeed=Math.random().toString(36).slice(2,12);$('#surprise-banner').hidden=true;}discoverMode='search';discoverQuery=q;showDiscoverView();if(q||!$('#discover').classList.contains('results'))mainsOnly='';if(!retry&&currentTab==='discover')scrollTo({top:0,behavior:'instant'});
+  if(!$('#discover').classList.contains('results'))return showIdeas();
+  if(mainsOnly&&!retry&&home)discoverSeed=home.seed;
   $('#discover-query').value=q;$('#discover-status').textContent='Looking for something delicious…';if(!retry)$('#discover-results').innerHTML='';
   try{const result=await api('discover?'+searchParams(q,{seed:discoverSeed,...mainsOnly&&{mains:'1'}}));if(sequence!==searchSequence)return;discovery=result.recipes;discoverMore=result.nextOffset;discoverTotal=result.total;applyFilters(result.filters);
     $('#discover-status').textContent=describeResults(result);
@@ -200,11 +204,11 @@ async function surpriseMe(button){
   try{
     let recent=[];try{recent=JSON.parse(sessionStorage.getItem('simmer-surprise-recent')||'[]');}catch{}
     if($('#surprise-banner').hidden||!surpriseBase)surpriseBase=currentFilters();
-    const params=searchParams('',{},surpriseBase);params.delete('q');for(const value of recent)params.append('avoid',value);
+    const params=searchParams('',{},surpriseBase);params.delete('q');const mains=!surpriseBase.style.length;if(mains)params.set('mains','1');for(const value of recent)params.append('avoid',value);
     const pick=await api('discover/surprise?'+params);if(!pick.filters)return toast('No recipe combinations match your filters. Clear some and try again.');
     recent=[pick.filters.cuisine,pick.filters.category,...recent].slice(0,6);try{sessionStorage.setItem('simmer-surprise-recent',JSON.stringify(recent));}catch{}
     for(const key of ['category','cuisine','style']){const select=$('#discover-'+key),value=pick.filters[key];if(![...select.options].some(option=>option.value===value))select.add(new Option(value,value));setFilterValues(select,[value]);}
-    mainsOnly=false;filterPickers.sync();const base=surpriseBase;await discover('');surpriseBase=base;
+    mainsOnly=mains?'filtered':'';filterPickers.sync();const base=surpriseBase;await discover('');surpriseBase=base;
     const banner=$('#surprise-banner');banner.innerHTML=`<span>Your surprise for tonight</span><button type="button" data-surprise>Try another</button>`;banner.hidden=false;
   }finally{button.disabled=false;}
 }
@@ -212,37 +216,53 @@ $('#surprise-banner').onclick=e=>{const b=e.target.closest('[data-surprise]');if
 $('#discover-form').onsubmit=e=>{e.preventDefault();$('#discover-query').blur();discover($('#discover-query').value);};
 $('#discover-query').addEventListener('input',e=>{if(!e.target.value)discover('');});
 $('#open-filters').onclick=()=>show('filter-panel');
-$('#clear-search').onclick=()=>{for(const key of FILTERS)setFilterValues($('#discover-'+key),[]);filterPickers.sync();discover('');};
+$('#clear-search').onclick=()=>{mainsOnly='';for(const key of FILTERS)setFilterValues($('#discover-'+key),[]);filterPickers.sync();discover('');};
 // Plates to pick a craving from. The photos are from recipes in our own collection.
 const CRAVINGS=[['Curries','Curries','f09ac41a8137f766be494acaf4afb926f771c4ff161f42c72c9aa751affdff65'],['Pasta','Pasta dishes','f3ba3417ebbcf559e803c9759f6edc06f3fbad896262d95124514a7461a9648e'],['Roasts','Roasts & baked dishes','3c3108f173842498bc8cf065d639e63f2d6e7a17baeffaf2da0172f19bdd027d'],['Rice','Rice dishes','23d25506207f13961c7fa8bdca175694bbdb6a9a5e90eb682726638dc05f8fd8'],['Tacos','Wraps & tacos','70d111e0fe0f3a6a62a9e8a80b17829e7fee3b423892529f4c3de222117fd67d'],['Burgers','Sandwiches & burgers','9dc4fc273d6e50eb803fafce7030871c85fc133fcb89fc4c213a387eaa4ccbc6'],['Noodles','Noodles','f27b672d9dde5ebdc5b1f7e2b3ca65043b72adb2951e35efe3eb88dd5abb797e'],['Stir-fries','Stir-fries','c3dbf15d475ef63837dab480c3d75c5a4286bd95740ab28ddad845d2d96290d8'],['Stews','Stews','9e1caf18ecda65c760c235dc5d23b63b746f1d5b1ba6564744f67c32335a2f35'],['Soups','Soups','20c8a3ae156694614975114a65f342f7fb2173938f9ae8681b74cff0d2206e51'],['Salads','Salads','44c5c205fb893261af93ecbab6d7c4f54acbcd1f03aaf58c14c438ca903043ac'],['Pizza','Pizza','92e5aacecbf8d32518e3fb39ff63cb28e2ee0924484f5c5afa665da4e73a98a9']];
 let craving=-1,shelfSeed='';
-$('#cravings').innerHTML=CRAVINGS.map(([label,,photo],i)=>`<button type="button" class="plate" data-craving="${i}"><img src="/catalogue-images/${photo}.jpg" alt=""><b>${label}</b></button>`).join('');
-async function fillShelf(el,filters,mains){
-  const wanted=el.wanted=JSON.stringify([filters,shelfSeed]);el.classList.add('loading');
-  try{const {recipes}=await api('discover?'+searchParams('',{seed:shelfSeed,...mains&&{mains:'1'}},filters));if(el.wanted!==wanted)return;
-    el.innerHTML=recipes.filter(r=>!failedPhotos.has(r.providerId)).slice(0,10).map(r=>`<button type="button" class="shelf-card" data-discover="${r.providerId}" data-card="${r.providerId}"><img src="${esc(r.image)}" alt="" loading="lazy" referrerpolicy="no-referrer"><span><b>${esc(r.name)}</b><small>${esc(facts(r))}</small></span></button>`).join('')||'<p class="hint">Nothing here yet.</p>';el.scrollLeft=0;
-  }catch{if(el.wanted===wanted)el.innerHTML='<p class="hint">These couldn’t load. Tap refresh to try again.</p>';}finally{if(el.wanted===wanted)el.classList.remove('loading');}
+$('#cravings').innerHTML=CRAVINGS.map(([label,,photo],i)=>`<button type="button" class="plate" data-craving="${i}"><img src="/catalogue-thumbs/${photo}.jpg" alt=""><b>${label}</b></button>`).join('');
+const shelfCard=r=>`<div class="shelf-card" data-card="${r.providerId}"><button type="button" class="shelf-open" data-discover="${r.providerId}"><img src="${esc(thumb(r.image))}" alt="" loading="lazy" referrerpolicy="no-referrer"><span><b>${esc(r.name)}</b><small>${esc(facts(r))}</small></span></button><button type="button" class="heart" data-save="${r.providerId}" aria-label="Save ${esc(r.name)}" aria-pressed="${state.recipes.some(x=>x.providerId===r.providerId)}">${heart}</button></div>`;
+function drawShelf(el,recipes){el.wanted='';el.classList.remove('loading');el.innerHTML=recipes.filter(r=>!failedPhotos.has(r.providerId)).slice(0,10).map(shelfCard).join('')||'<p class="hint">Nothing here yet.</p>';el.scrollLeft=0;}
+const shelfFailed='<p class="hint">These couldn’t load. Tap refresh to try again.</p>';
+async function fillShelf(el,filters){
+  const wanted=JSON.stringify([filters,shelfSeed]);el.wanted=wanted;el.classList.add('loading');
+  try{const {recipes}=await api('discover?'+searchParams('',{seed:shelfSeed},filters));if(el.wanted===wanted)drawShelf(el,recipes);}
+  catch{if(el.wanted===wanted){el.classList.remove('loading');el.innerHTML=shelfFailed;}}
+}
+// The next visit's ideas are fetched ahead and kept on the phone, so they are there the moment Simmer opens.
+const NEXT='simmer-next-ideas',fetchIdeas=()=>api('discover/home?seed='+Math.random().toString(36).slice(2,12));
+function takeIdeas(){try{const kept=JSON.parse(localStorage.getItem(NEXT)||'null');localStorage.removeItem(NEXT);return kept?.version===1&&Date.now()-kept.at<14*864e5?kept.ideas:null;}catch{return null;}}
+let preparing;function prepareIdeas(){clearTimeout(preparing);preparing=setTimeout(async()=>{try{const ideas=await fetchIdeas();localStorage.setItem(NEXT,JSON.stringify({version:1,at:Date.now(),ideas}));for(const r of [...ideas.mains.slice(0,3),...ideas.quick.slice(0,3)])new Image().src=thumb(r.image);}catch{}},1500);}
+// The long list under the shelves.
+function showIdeas(){
+  applyFilters(allFilters);$('#discover-query').value='';if(!home){$('#discover-status').textContent=$('#craving-shelf').textContent.includes('couldn’t')?'':'Looking for something delicious…';$('#discover-results').innerHTML='';discovery=[];discoverMore=null;return;}
+  discoverSeed=home.seed;discovery=[...home.browse.recipes];discoverMore=home.browse.nextOffset;discoverTotal=home.browse.total;$('#discover-status').textContent=describeResults(home.browse);discoverScroll=0;renderDiscovery();persistDiscovery();keepFilling();
 }
 // Nothing is picked to begin with: the first shelf is a mix of main courses until a plate is tapped. Tapping it again goes back.
 function pickCraving(i){
   craving=i;const [label,style]=CRAVINGS[i]??['New dishes'];for(const b of document.querySelectorAll('[data-craving]'))b.setAttribute('aria-pressed',String(Number(b.dataset.craving)===i));
-  $('#craving-title').textContent=label;$('#craving-all').hidden=i<0;$('#craving-all').setAttribute('aria-label','See all '+label.toLowerCase());fillShelf($('#craving-shelf'),style?{style:[style]}:{},!style);
+  $('#craving-title').textContent=label;$('#craving-all').setAttribute('aria-label','See all '+label.toLowerCase());
+  if(style)fillShelf($('#craving-shelf'),{style:[style]});else if(home)drawShelf($('#craving-shelf'),home.mains);
 }
 $('#cravings').onclick=e=>{const b=e.target.closest('[data-craving]');if(b)pickCraving(Number(b.dataset.craving)===craving?-1:Number(b.dataset.craving));};
 // A new mix every visit: the three plates that led last time never lead again straight away, and both shelves get new recipes.
-function mixCravings(){
+let visits=0;
+function mixCravings(keepList=false){craving=-1;
   let last=[];try{last=[].concat(JSON.parse(localStorage.getItem('simmer-last-plates')||'[]'));}catch{}
   const order=CRAVINGS.map((_,i)=>i);for(let i=order.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[order[i],order[j]]=[order[j],order[i]];}
   const fresh=order.filter(i=>!last.includes(CRAVINGS[i][0])),lead=fresh.slice(0,3),mixed=[...lead,...order.filter(i=>!lead.includes(i))];
   try{localStorage.setItem('simmer-last-plates',JSON.stringify(lead.map(i=>CRAVINGS[i][0])));}catch{}
   const row=$('#cravings');row.append(...mixed.map(i=>row.querySelector(`[data-craving="${i}"]`)));row.scrollLeft=0;
-  shelfSeed=Math.random().toString(36).slice(2,12);pickCraving(-1);fillShelf($('#quick-shelf'),{time:['30']},true);
+  const visit=++visits;home=takeIdeas();
+  if(!home){for(const el of [$('#craving-shelf'),$('#quick-shelf')])el.classList.add('loading');pickCraving(-1);return fetchIdeas().then(ideas=>{if(visit!==visits)return;home=ideas;showVisit(keepList);},()=>{if(visit!==visits)return;for(const el of [$('#craving-shelf'),$('#quick-shelf')]){el.classList.remove('loading');el.innerHTML=shelfFailed;}if(!keepList&&!$('#discover').classList.contains('results'))$('#discover-status').textContent='';});}
+  showVisit(keepList);
 }
-mixCravings();
+function showVisit(keepList){shelfSeed=home.seed;if(craving<0||!keepList)pickCraving(craving<0?-1:craving);drawShelf($('#quick-shelf'),home.quick);if(!keepList&&!$('#discover').classList.contains('results'))discover('');prepareIdeas();}
+mixCravings(!!savedDiscovery?.recipes?.length);
 // Phones often reopen the app without reloading it, so coming back after a while counts as a new visit.
-let leftAt=0;document.addEventListener('visibilitychange',()=>{if(document.hidden)leftAt=Date.now();else if(leftAt&&Date.now()-leftAt>18e5&&!document.querySelector('dialog[open]'))mixCravings();});
-function browseOnly(key,value,mains=false){mainsOnly=mains;const select=$('#discover-'+key);if(![...select.options].some(o=>o.value===value))select.add(new Option(value,value));for(const other of FILTERS)setFilterValues($('#discover-'+other),other===key?[value]:[]);filterPickers.sync();discover('');}
-$('#craving-all').onclick=()=>browseOnly('style',CRAVINGS[craving][1]);$('#quick-all').onclick=()=>browseOnly('time','30',true);
+let leftAt=0;document.addEventListener('visibilitychange',()=>{if(document.hidden)leftAt=Date.now();else if(leftAt&&Date.now()-leftAt>18e5&&!document.querySelector('dialog[open]')&&currentTab==='discover'&&!$('#discover').classList.contains('results'))mixCravings();});
+function browseOnly(key,value,mains=''){mainsOnly=mains;const select=$('#discover-'+key);if(![...select.options].some(o=>o.value===value))select.add(new Option(value,value));for(const other of FILTERS)setFilterValues($('#discover-'+other),other===key?[value]:[]);filterPickers.sync();discover('');}
+$('#craving-all').onclick=()=>{if(craving>=0)return browseOnly('style',CRAVINGS[craving][1]);for(const key of FILTERS)setFilterValues($('#discover-'+key),[]);filterPickers.sync();mainsOnly='all';discover('');};$('#quick-all').onclick=()=>browseOnly('time','30','filtered');
 $('#browse').addEventListener('click',e=>{const b=e.target.closest('[data-surprise]');if(b)action(()=>surpriseMe(b));});
 const toggleSaved=id=>action(async()=>{
   const saved=state.recipes.find(r=>r.providerId===id);

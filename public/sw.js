@@ -17,12 +17,14 @@ self.addEventListener('fetch',event=>{
  if(url.pathname.startsWith('/api/')&&url.pathname!=='/api/state')return;
  event.respondWith((async()=>{
   // Catalogue photos never change: use the saved copy first.
-  if(url.pathname.startsWith('/catalogue-images/')){
+  if(/^\/catalogue-(?:images|thumbs)\//.test(url.pathname)){
    const cache=await caches.open(PHOTOS),saved=await cache.match(request);if(saved)return saved;
-   const fresh=await fetch(request);if(fresh.ok){await cache.put(request,fresh.clone());trimPhotos(cache);}return fresh;
+   try{const fresh=await fetch(request);if(fresh.ok){await cache.put(request,fresh.clone());trimPhotos(cache);}return fresh;}
+   catch(error){const small=await cache.match(url.pathname.replace('/catalogue-images/','/catalogue-thumbs/'));if(small)return small;throw error;}
   }
   const cache=await caches.open(CACHE);
-  if(isFont){const saved=await cache.match(request);if(saved)return saved;}
+  // A code or style address changes whenever the file does, so a saved copy is always the right one.
+  if(isFont||/\.(?:css|js)$/.test(url.pathname)&&url.searchParams.has('v')){const saved=await cache.match(request);if(saved)return saved;}
   try{const fresh=await fetch(request);if(fresh.ok||fresh.type==='opaque')cache.put(request,fresh.clone());return fresh;}
   catch(error){
    const saved=await cache.match(request,{ignoreSearch:request.mode==='navigate'});if(saved)return saved;
