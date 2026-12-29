@@ -118,8 +118,6 @@ header :focus-visible,.hero :focus-visible,.week-nav :focus-visible{outline-colo
 }
 @media(max-width:379px){.week-heading{font-size:1.45rem}.week-nav .pill{padding:0 12px}.other-week #shop-week span{display:none}}
 @media(max-height:620px){.date{padding:2px 0;font-size:.75rem}.date b{font-size:1.05rem}#calendar{gap:5px}.slot{border-radius:14px}}
-footer{margin-top:auto;padding:24px 18px 0;text-align:center;color:var(--muted);font-size:.75rem}
-footer span{padding:0 7px}[data-view=week] footer{display:none}
 #retry-send{width:calc(100% - 36px);margin:14px 18px 0}
 
 /* buttons and sheets */
