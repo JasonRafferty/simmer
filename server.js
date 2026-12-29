@@ -8,6 +8,7 @@ import {combineShopping,shoppingKey,key,quantity,mergeQuantity} from './lib/ingr
 import {openCatalogue,configureCatalogue,searchCataloguePage,surpriseCatalogue,pantryCatalogue,getCatalogueRecipe,catalogueStatus,catalogueFilters,catalogueIdeas,localImageExists,removeCatalogueRecipe} from './lib/catalogue.js';
 import {manualClassification,classificationChanges,applyClassificationChanges} from './lib/manual-classification.js';
 import {estimateMinutes} from './lib/catalogue-index.js';
+import {britishRecipe} from './lib/british.js';
 const PORT=Number(process.env.PORT||4195),HOST=process.env.HOST||'127.0.0.1',PASSWORD=process.env.SIMMER_PASSWORD||'',DATA=resolve(process.env.DATA_DIR||'data'),ROOT=resolve('public');
 // Running without a password on a reachable address has to be a deliberate choice.
 if(!['127.0.0.1','::1','localhost'].includes(HOST)&&!PASSWORD&&process.env.ALLOW_NO_PASSWORD!=='1')throw Error('Set SIMMER_PASSWORD, or ALLOW_NO_PASSWORD=1 to let anyone who can reach Simmer use it.');
@@ -25,7 +26,7 @@ const versioned=(source,type)=>type==='.html'?source.replace(/((?:href|src)="[\w
 const filterKeys=['category','cuisine','style','effort','time'],filtersFrom=params=>Object.fromEntries(filterKeys.map(key=>[key,params.getAll(key).filter(Boolean).slice(0,40)]));
 await mkdir(DATA,{recursive:true});const db=new DatabaseSync(join(DATA,'simmer.db'));db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS recipes(id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS meals(slot TEXT PRIMARY KEY, recipe TEXT NOT NULL, servings REAL NOT NULL); CREATE TABLE IF NOT EXISTS sends(id TEXT PRIMARY KEY, data TEXT NOT NULL);');
 if(!db.prepare('PRAGMA table_info(meals)').all().some(c=>c.name==='name'))db.exec("ALTER TABLE meals ADD COLUMN name TEXT NOT NULL DEFAULT ''");
-const state=()=>({recipes:db.prepare('SELECT data FROM recipes ORDER BY rowid DESC').all().map(r=>JSON.parse(r.data)),meals:db.prepare('SELECT slot,recipe,servings,name FROM meals').all()});
+const state=()=>({recipes:db.prepare('SELECT data FROM recipes ORDER BY rowid DESC').all().map(r=>{const recipe=JSON.parse(r.data);return recipe.providerId?britishRecipe(recipe):recipe;}),meals:db.prepare('SELECT slot,recipe,servings,name FROM meals').all()});
 db.exec('CREATE TABLE IF NOT EXISTS undos(id TEXT PRIMARY KEY,data TEXT NOT NULL)');
 const pruneUndos=()=>db.prepare("DELETE FROM undos WHERE CAST(json_extract(data,'$.expires') AS INTEGER) < ?").run(Date.now());
 pruneUndos();const undoCleanup=setInterval(pruneUndos,60*60*1000);undoCleanup.unref();
@@ -67,16 +68,16 @@ const server=createServer(async(req,res)=>{try{
     if(url.pathname==='/api/catalogue/status'&&req.method==='GET')return send(res,200,catalogueStatus(catalogue));
     if(url.pathname==='/api/health'&&req.method==='GET')return send(res,200,{ok:true,recipes:catalogueStatus(catalogue).ready});
     if(url.pathname==='/api/discover'&&req.method==='GET'){
-      const filters=filtersFrom(url.searchParams),offset=Math.max(0,Math.min(100000,Number(url.searchParams.get('offset'))||0)),seed=text(url.searchParams.get('seed'),40)||randomUUID(),query=text(url.searchParams.get('q'),80);
-      const page=searchCataloguePage(catalogue,query,filters,{offset,limit:48,seed,mains:url.searchParams.get('mains')==='1'});
-      return send(res,200,{...page,seed,filters:offset?undefined:catalogueFilters(catalogue,filters,page.corrected??query),catalogueReady:catalogueStatus(catalogue).ready,version:'filters-v4'});
+      const filters=filtersFrom(url.searchParams),offset=Math.max(0,Math.min(100000,Number(url.searchParams.get('offset'))||0)),seed=text(url.searchParams.get('seed'),40)||randomUUID(),query=text(url.searchParams.get('q'),80),mains=url.searchParams.get('mains')==='1';
+      const page=searchCataloguePage(catalogue,query,filters,{offset,limit:48,seed,mains});
+      return send(res,200,{...page,seed,filters:offset?undefined:catalogueFilters(catalogue,filters,page.corrected??query,{mains}),catalogueReady:catalogueStatus(catalogue).ready,version:'filters-v4'});
     }
     if(url.pathname==='/api/discover/filters'&&req.method==='GET')return send(res,200,catalogueFilters(catalogue));
     if(url.pathname==='/api/discover/ideas'&&req.method==='GET')return send(res,200,{ideas:catalogueIdeas(catalogue)});
     if(url.pathname==='/api/discover/surprise'&&req.method==='GET')return send(res,200,surpriseCatalogue(catalogue,filtersFrom(url.searchParams),{avoid:url.searchParams.getAll('avoid').slice(0,12)})??{filters:null});
     if(url.pathname==='/api/discover/pantry'&&req.method==='GET'){const have=url.searchParams.getAll('have').map(h=>text(h,60)).filter(Boolean).slice(0,30);return send(res,200,pantryCatalogue(catalogue,have,{assumeStaples:url.searchParams.get('staples')!=='0',offset:Math.max(0,Number(url.searchParams.get('offset'))||0)}));}
     if(url.pathname==='/api/discover/remove'&&req.method==='POST'){removeCatalogueRecipe(catalogue,text(body.providerId,80));return send(res,200,{removed:true});}
-    if(url.pathname==='/api/discover/recipe'&&req.method==='GET'){const recipe=getCatalogueRecipe(catalogue,url.searchParams.get('id')??'');if(!localImageExists(DATA,recipe.image))throw Error('This recipe photo is unavailable.');return send(res,200,{...recipe,estimatedMinutes:estimateMinutes(recipe)});}
+    if(url.pathname==='/api/discover/recipe'&&req.method==='GET'){const recipe=getCatalogueRecipe(catalogue,url.searchParams.get('id')??'');if(!localImageExists(DATA,recipe.image))throw Error('This recipe photo is unavailable.');return send(res,200,{...britishRecipe(recipe),estimatedMinutes:estimateMinutes(recipe)});}
     if(url.pathname==='/api/recipe'&&req.method==='POST'){
       if(!text(body.name,180)||!Array.isArray(body.ingredients)||!body.ingredients.length||body.ingredients.length>100||!Number.isFinite(Number(body.servings))||Number(body.servings)<1||Number(body.servings)>100)throw Error('Add a name, valid portions and ingredients.');
       const safeURL=s=>{try{const u=new URL(s);return ['http:','https:'].includes(u.protocol)?u.href:'';}catch{return '';}};
